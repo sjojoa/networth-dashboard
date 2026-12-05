@@ -764,6 +764,10 @@
   .proj-acct .hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .proj-acct .anm { font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
   .proj-acct .chip { margin-left: 0; }
+  .est-pick { margin: 0; accent-color: var(--c-1); }
+  .est-btn { font-size: 12px; padding: 3px 10px; min-height: 26px; margin: 8px 0 0 12px; }
+  .est-note { margin-top: 6px; }
+  .est-note.bad { color: var(--down); }
   .proj-acct .fields { margin-top: 6px; }
 
   @media (max-width: 1180px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .chart-row { grid-template-columns: 1fr; } }
@@ -1012,6 +1016,7 @@
       <div class="card">
         <h2>Assumptions</h2>
         <div class="note" id="projScope"></div>
+        <div class="note">Estimate from history sets an annual return from how much the balance grew each year, from its first snapshot to the latest. It can't tell market growth from money you put in or took out: regular contributions make the estimate higher than the real return, and withdrawals make it lower.</div>
         <div id="projForm"></div>
         <div class="proj-globals fields">
           <label class="fld"><span>Years to project</span>
@@ -1970,6 +1975,8 @@ function bothWays(amount, percent, pctFirst) {
 
 function axisMoney(v) {
   const a = Math.abs(v);
+  // From a million (or what would round to "$1,000k"), millions with two decimals: $14.24M.
+  if (a >= 999500) return (v < 0 ? "−" : "") + "$" + (a / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "M";
   if (a >= 1000) {
     const k = v / 1000;
     return (v < 0 ? "−" : "") + "$" + Math.abs(a >= 10000 ? Math.round(k) : Math.round(k * 10) / 10).toLocaleString("en-US") + "k";
@@ -4165,12 +4172,12 @@ const PROJ_GROUPS = [
 const PROJ_KEY = "nw-projection";
 const projVar = (cat) => catVar[cat] || CATEGORY_VAR_FIXED[cat] || "--c-5";
 const proj = (() => {
-  const base = { years: 30, inflation: 3, real: false, raiseOn: false, raisePct: 3, returns: {}, monthly: {}, advanced: {}, acctReturns: {}, acctMonthly: {}, loans: {}, appreciation: {} };
+  const base = { years: 30, inflation: 3, real: false, raiseOn: false, raisePct: 3, returns: {}, monthly: {}, advanced: {}, acctReturns: {}, acctMonthly: {}, loans: {}, appreciation: {}, estimate: {} };
   try {
     const saved = JSON.parse(localStorage.getItem(PROJ_KEY));
     if (saved && typeof saved === "object") Object.assign(base, saved);
   } catch (e) { /* storage blocked or corrupt — fall back to defaults */ }
-  ["returns", "monthly", "advanced", "acctReturns", "acctMonthly", "loans", "appreciation"].forEach((k) => {
+  ["returns", "monthly", "advanced", "acctReturns", "acctMonthly", "loans", "appreciation", "estimate"].forEach((k) => {
     if (!base[k] || typeof base[k] !== "object") base[k] = {};
   });
   PROJ_GROUPS.forEach((g) => { if (!isFinite(base.returns[g.cat])) base.returns[g.cat] = g.ret; });
@@ -4304,6 +4311,44 @@ function seedAccounts(cat) {
   });
 }
 
+/* Estimate from history: how fast the balance grew a year, from the first snapshot with money in
+   it to the latest, compounded: (today / first) ^ (1 / years) − 1. Money added or taken out counts
+   as growth (the note under Assumptions says so). Under 6 months is too short to annualize. */
+const EST_MIN_YEARS = 0.5;
+function historyReturn(accts) {
+  const sum = (k) => accts.reduce((s, a) => s + (a.series[k] || 0), 0);
+  const first = ALL_DATES.findIndex((_, k) => sum(k) > CENT);
+  if (first < 0 || first >= LAST) return { error: "no history to go on" };
+  const years = (asDate(ALL_DATES[LAST]) - asDate(ALL_DATES[first])) / (365.25 * 864e5);
+  if (years < EST_MIN_YEARS) return { error: "less than 6 months of history" };
+  const end = sum(LAST);
+  if (!(end > CENT)) return { error: "nothing in it today" };
+  const r = (Math.pow(end / sum(first), 1 / years) - 1) * 100;
+  return { value: Math.round(Math.min(50, Math.max(-50, r)) * 10) / 10, capped: Math.abs(r) > 50, from: ALL_DATES[first] };
+}
+const estimating = (a) => proj.estimate[a.name] !== false;
+const estStatus = {};   // cat → what the last estimate did, shown until the page reloads
+function estimateGroup(cat) {
+  const pc = (r) => `${r.value}%/yr${r.capped ? " (capped at the field's limit)" : ""}`;
+  if (!proj.advanced[cat]) {
+    const r = historyReturn(counted().filter((a) => a.category === cat && !a.isLiability));
+    if (r.error) { estStatus[cat] = { bad: true, text: `Couldn't estimate: ${r.error}. The return was left as it was.` }; return; }
+    proj.returns[cat] = r.value;
+    estStatus[cat] = { text: `Estimated ${pc(r)} from ${longDate(r.from)} to ${longDate(ALL_DATES[LAST])}`
+      + (state.owner === "all" ? "." : `, from ${state.owner}'s accounts. The return applies to every owner view.`) };
+    return;
+  }
+  const done = [], skipped = [];
+  projAccounts(cat).filter(estimating).forEach((a) => {
+    const r = historyReturn([a]);
+    if (r.error) { skipped.push(`${a.name}: ${r.error}`); return; }
+    proj.acctReturns[a.name] = r.value;
+    done.push(`${a.name} ${pc(r)}`);
+  });
+  estStatus[cat] = { bad: !done.length, text: (done.length ? `Estimated from history: ${done.join(", ")}.` : "Nothing was estimated.")
+    + (skipped.length ? ` Left as they were: ${skipped.join("; ")}.` : "") };
+}
+
 const numField = (label, attr, key, value, affix, opts) =>
   `<label class="fld"><span>${label}</span><span class="in">`
   + (affix === "$" ? `<span class="affix">$</span>` : "")
@@ -4327,7 +4372,7 @@ function renderProjForm() {
     } else {
       body = accts.map((a) =>
         `<div class="proj-acct"><div class="hd">`
-        + `<span class="anm">${esc(a.name)}${a.owner && state.owner === "all" ? ` <span class="chip" style="--own: var(${ownerVar(a.owner)})"><span class="dot"></span>${esc(a.owner)}</span>` : ""}</span>`
+        + `<span class="anm"><input type="checkbox" class="est-pick" data-est="${esc(a.name)}"${estimating(a) ? " checked" : ""} title="Include in Estimate from history" aria-label="Estimate ${esc(a.name)} from history">${esc(a.name)}${a.owner && state.owner === "all" ? ` <span class="chip" style="--own: var(${ownerVar(a.owner)})"><span class="dot"></span>${esc(a.owner)}</span>` : ""}</span>`
         + `<span class="bal">${money(a.series[LAST])}${isStale(a, LAST) ? ` · updated ${asOfLabel(a, LAST)}` : ""}</span></div>`
         + `<div class="fields">`
         + numField("Monthly", "data-acct-monthly", a.name, acctMonthly(a) || "", "$", `min="0" step="50"`)
@@ -4339,6 +4384,9 @@ function renderProjForm() {
       + `<span class="bal">${money(start)} today</span></div>`
       + `<label class="adv"><input type="checkbox" data-adv="${esc(g.cat)}"${adv ? " checked" : ""}${accts.length ? "" : (adv ? "" : " disabled")}>`
       + `Set per account${accts.length ? ` <span class="flat">(${plural(accts.length, "account")})</span>` : ""}</label>`
+      + `<button type="button" class="est-btn" data-estimate="${esc(g.cat)}"${(adv ? accts.some(estimating) : start > CENT) ? "" : " disabled"}`
+      + ` title="${adv ? "Set each ticked account's annual return from how its balance grew" : "Set the annual return from how this group's balance grew"}">Estimate from history</button>`
+      + (estStatus[g.cat] ? `<div class="note est-note${estStatus[g.cat].bad ? " bad" : ""}" role="status">${esc(estStatus[g.cat].text)}</div>` : "")
       + body + `</div>`;
   }).join("") + renderLoanForm();
 }
@@ -4442,6 +4490,13 @@ function buildProjForm() {
       renderProjection();
       return;
     }
+    if (d.est) {
+      if (e.target.checked) delete proj.estimate[d.est]; else proj.estimate[d.est] = false;
+      saveProj();
+      projFormKey = null;
+      renderProjection();
+      return;
+    }
     const cat = e.target.dataset.adv;
     if (!cat) return;
     proj.advanced[cat] = e.target.checked;
@@ -4451,6 +4506,14 @@ function buildProjForm() {
     renderProjection();
   });
   view.addEventListener("click", (e) => {
+    const est = e.target.closest("[data-estimate]");
+    if (est) {
+      estimateGroup(est.dataset.estimate);
+      saveProj();
+      projFormKey = null;
+      renderProjection();
+      return;
+    }
     const b = e.target.closest("[data-loan-mode]");
     if (!b) return;
     setLoan(b.dataset.loan, { mode: b.dataset.loanMode });
