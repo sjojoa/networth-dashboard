@@ -1017,15 +1017,18 @@
   <div id="projView" role="region" aria-labelledby="navProj" hidden>
     <div class="proj-row">
       <div class="card">
-        <h2>Assumptions</h2>
+        <h2>Assumptions <span class="help" tabindex="0" role="note" aria-label="About the assumptions">?<span class="help-tip">Monthly contributions for a group are kept separately for each owner view (Household, each person). Settings made per account stay with the account in every view. <b>Estimate from history</b> sets an annual return from how each balance grew. It can't tell market growth from money you put in or took out: regular contributions make the estimate higher than the real return, and withdrawals make it lower. Estimate settings can take the monthly contributions out.</span></span></h2>
         <div class="note" id="projScope"></div>
-        <div class="note">Estimate from history sets an annual return from how much the balance grew each year, from its first snapshot to the latest. It can't tell market growth from money you put in or took out: regular contributions make the estimate higher than the real return, and withdrawals make it lower, unless Estimate settings takes the monthly contributions out.</div>
         <details class="est-set">
           <summary>Estimate settings</summary>
           <div class="fields">
+            <label class="fld"><span>Method <span class="help" tabindex="0" role="note" aria-label="About the method">?<span class="help-tip"><b>Start to end</b>: the yearly growth from the first balance to the last, compounded: (end ÷ start)<sup>1 ÷ years</sup> − 1. <b>Trend through every snapshot</b>: the straight line that best fits every balance on a log scale; its slope is the growth rate. One unusual statement barely moves the trend, but it moves Start to end a lot. The trend needs 6 or more snapshots and can't take out contributions.</span></span></span><span class="in"><select id="estMethod">
+              <option value="ends">Start to end</option><option value="trend">Trend through every snapshot</option></select></span></label>
+          </div>
+          <div class="fields">
             <label class="fld"><span>Dates</span><span class="in"><select id="estRange">
               <option value="all">All history</option><option value="1y">Last year</option><option value="3y">Last 3 years</option><option value="custom">Custom</option></select></span></label>
-            <label class="fld"><span>Split into</span><span class="in"><select id="estSplit">
+            <label class="fld" id="estSplitFld"><span>Split into <span class="help" tabindex="0" role="note" aria-label="About periods">?<span class="help-tip">With Years or Equal periods, the estimate is the plain average of each period's yearly return. Periods are at least a month long. Compounding the periods back together would give the same number as one period, so they're averaged instead. Only for Start to end.</span></span></span><span class="in"><select id="estSplit">
               <option value="one">One period</option><option value="year">Years</option><option value="n">Equal periods</option></select></span></label>
           </div>
           <div class="fields" id="estCustom" hidden>
@@ -1035,8 +1038,7 @@
           <div class="fields" id="estNWrap" hidden>
             <label class="fld"><span>Number of periods</span><span class="in"><input type="number" id="estN" min="2" max="60" step="1" inputmode="numeric"></span></label>
           </div>
-          <label class="adv"><input type="checkbox" id="estNet">Take out the monthly contributions</label>
-          <div class="note" style="margin-top:6px">Split into periods, the estimate is the average of each period's yearly return; periods are at least a month long. Taking out contributions assumes you added the Monthly amount above every month, so set it before estimating.</div>
+          <label class="adv"><input type="checkbox" id="estNet">Take out the monthly contributions <span class="help" tabindex="0" role="note" aria-label="About taking out contributions">?<span class="help-tip">Assumes you added the Monthly amount above to the account (or group) every month, and works out the return that explains the rest of the growth. Set the Monthly amount before estimating. It assumes the same amount each month, even if you raised it over time. Only for Start to end.</span></span></label>
         </details>
         <div id="projForm"></div>
         <div class="proj-globals fields">
@@ -1044,6 +1046,8 @@
             <span class="in"><input type="number" id="projYears" min="1" max="60" step="1" inputmode="numeric"><span class="affix">yrs</span></span></label>
           <label class="fld"><span>Inflation</span>
             <span class="in"><input type="number" id="projInflation" min="0" max="20" step="0.1" inputmode="decimal"><span class="affix">%/yr</span></span></label>
+          <label class="fld"><span>Retirement year <span class="help" tabindex="0" role="note" aria-label="About the retirement year">?<span class="help-tip">The projection stops in this year instead of after Years to project. It's kept for each owner view (Household, each person), since people can retire at different times. Leave it blank to use Years to project. Years after retirement, with withdrawals, aren't projected yet.</span></span></span>
+            <span class="in"><input type="number" id="projRetire" step="1" inputmode="numeric" placeholder="None"></span></label>
         </div>
         <label class="adv" style="margin-top:14px"><input type="checkbox" id="projRaiseOn">Increase contributions each year</label>
         <div class="fields" id="projRaiseFields" hidden>
@@ -3695,7 +3699,7 @@ function goalState(g, shares) {
   }
   let st;
   if (net >= g.target) st = status("done", "Reached");
-  else if (reach === null) st = status("behind", `Not within ${proj.years} years`);
+  else if (reach === null) st = status("behind", `Not within ${projHorizon()} years`);
   else if (reach <= months) st = status("ok", `On track · about ${monthAfter(reach)}`);
   else st = status("behind", `Behind · about ${monthAfter(reach)}`);
   return { g, acct: null, months, plan: 0, net, target: g.target, left: Math.max(0, g.target - net), pct: g.target > 0 ? Math.max(0, Math.min(1, net / g.target)) : 0, reach, status: st };
@@ -3733,7 +3737,7 @@ function goalCard(s) {
   } else {
     big = `${money(s.net)} <span class="sub">of ${money(s.target)}</span>`;
     row = `<span>${Math.round(s.pct * 100)}% there</span><span>${s.left > CENT ? `${money(s.left)} to go` : "Reached"}</span>`;
-    meta = [["Target date", monthYear(g.date)], ["Projection reaches it", s.reach === null ? `Not within ${proj.years} yrs` : s.reach === 0 ? "Already" : monthAfter(s.reach)]];
+    meta = [["Target date", monthYear(g.date)], ["Projection reaches it", s.reach === null ? `Not within ${projHorizon()} yrs` : s.reach === 0 ? "Already" : monthAfter(s.reach)]];
   }
   return `<div class="card goal-card"><div class="goal-top"><span class="goal-ic">${goalIcon[g.kind]}</span>`
     + `<span class="goal-chip ${s.status.cls}">${esc(s.status.label)}</span></div>`
@@ -4193,17 +4197,21 @@ const PROJ_GROUPS = [
 const PROJ_KEY = "nw-projection";
 const projVar = (cat) => catVar[cat] || CATEGORY_VAR_FIXED[cat] || "--c-5";
 const proj = (() => {
-  const base = { years: 30, inflation: 3, real: false, raiseOn: false, raisePct: 3, returns: {}, monthly: {}, advanced: {}, acctReturns: {}, acctMonthly: {}, loans: {}, appreciation: {}, estimate: {} };
+  const base = { years: 30, inflation: 3, real: false, raiseOn: false, raisePct: 3, returns: {}, monthly: {}, advanced: {}, acctReturns: {}, acctMonthly: {}, loans: {}, appreciation: {}, estimate: {}, retire: {} };
   try {
     const saved = JSON.parse(localStorage.getItem(PROJ_KEY));
     if (saved && typeof saved === "object") Object.assign(base, saved);
   } catch (e) { /* storage blocked or corrupt — fall back to defaults */ }
-  ["returns", "monthly", "advanced", "acctReturns", "acctMonthly", "loans", "appreciation", "estimate"].forEach((k) => {
+  ["returns", "monthly", "advanced", "acctReturns", "acctMonthly", "loans", "appreciation", "estimate", "retire"].forEach((k) => {
     if (!base[k] || typeof base[k] !== "object") base[k] = {};
   });
   PROJ_GROUPS.forEach((g) => { if (!isFinite(base.returns[g.cat])) base.returns[g.cat] = g.ret; });
   return base;
 })();
+/* How many years the projection runs: to the retirement year set for this owner view, or Years to project. */
+const PROJ_BASE_YEAR = asDate(ALL_DATES[LAST]).getFullYear();
+const retireYear = () => { const y = proj.retire[state.owner]; return Number.isInteger(y) && y > PROJ_BASE_YEAR ? y : null; };
+const projHorizon = () => (retireYear() ? retireYear() - PROJ_BASE_YEAR : proj.years);
 function saveProj() {
   try { localStorage.setItem(PROJ_KEY, JSON.stringify(proj)); } catch (e) { /* not persisted; still works */ }
 }
@@ -4339,11 +4347,12 @@ function seedAccounts(cat) {
    the start balance plus the Monthly amount each month into the end balance:
    end = start·(1+i)^n + monthly·((1+i)^n − 1)/i, found by bisection; yearly = (1+i)^12 − 1.
    shortcut: ignores "Increase contributions each year"; add it if estimates over long ranges look off. */
-const EST_DEFAULT = { range: "all", from: null, to: null, split: "one", n: 4, net: false };
+const EST_DEFAULT = { method: "ends", range: "all", from: null, to: null, split: "one", n: 4, net: false };
 function estSet() {
   const e = Object.assign({}, EST_DEFAULT, proj.est && typeof proj.est === "object" ? proj.est : {});
   if (!["all", "1y", "3y", "custom"].includes(e.range)) e.range = "all";
   if (!["one", "year", "n"].includes(e.split)) e.split = "one";
+  if (!["ends", "trend"].includes(e.method)) e.method = "ends";
   if (!(e.n >= 2 && e.n <= 60)) e.n = 4;
   e.net = e.net === true;
   return e;
@@ -4377,6 +4386,16 @@ function historyReturn(accts, monthly) {
   const years = daysBetween(first, to) / 365.25;
   if (years < 0.5) return { error: "less than 6 months of history in those dates" };
   if (!(sum(to) > CENT)) return { error: "nothing in it at the end date" };
+  if (e.method === "trend") {
+    // Least-squares line through ln(balance) against years; e^slope − 1 is the yearly growth.
+    const pts = [];
+    for (let k = first; k <= to; k++) if (sum(k) > CENT) pts.push([daysBetween(first, k) / 365.25, Math.log(sum(k))]);
+    if (pts.length < 6) return { error: "fewer than 6 snapshots in those dates" };
+    const mx = pts.reduce((t, p) => t + p[0], 0) / pts.length, my = pts.reduce((t, p) => t + p[1], 0) / pts.length;
+    const slope = pts.reduce((t, p) => t + (p[0] - mx) * (p[1] - my), 0) / pts.reduce((t, p) => t + (p[0] - mx) ** 2, 0);
+    const r = (Math.exp(slope) - 1) * 100;
+    return { value: Math.round(Math.max(-99.9, r) * 10) / 10, from: ALL_DATES[first], to: ALL_DATES[to], periods: 1, points: pts.length };
+  }
   // Period boundaries: equal stretches of time, each snapped to the nearest snapshot, a month or more apart.
   const wanted = e.split === "year" ? Math.round(years) : e.split === "n" ? Math.round(e.n) : 1;
   const count = Math.max(1, Math.min(wanted, Math.floor(years * 12)));
@@ -4393,7 +4412,7 @@ function historyReturn(accts, monthly) {
   for (let j = 1; j < marks.length; j++) {
     const b0 = sum(marks[j - 1]), b1 = sum(marks[j]);
     if (!(b0 > CENT) || !(b1 > CENT)) continue;   // an empty stretch has no rate
-    const r = periodReturn(b0, b1, daysBetween(marks[j - 1], marks[j]), e.net ? monthly : 0);
+    const r = periodReturn(b0, b1, daysBetween(marks[j - 1], marks[j]), e.net ? monthly : 0);   // trend returned above
     if (r === null || r <= -0.99) return { error: "the Monthly amount is more than the balance grew" };
     rets.push(r);
   }
@@ -4407,10 +4426,10 @@ const EST_HIGH = 15;    // %/yr: well above long-run market returns
 function estimateGroup(cat) {
   const e = estSet(), pc = (r) => `${r.value}%/yr`;
   const how = (r) => `from ${longDate(r.from)} to ${longDate(r.to)}`
-    + (r.periods > 1 ? `, the average of ${r.periods} periods` : "")
-    + (e.net ? ", with the monthly contributions taken out" : "");
+    + (r.points ? `, the trend through ${r.points} snapshots` : r.periods > 1 ? `, the average of ${r.periods} periods` : "")
+    + (e.net && e.method === "ends" ? ", with the monthly contributions taken out" : "");
   const high = (vals) => (vals.some((v) => v > EST_HIGH)
-    ? ` Above ${EST_HIGH}%/yr is well beyond long-run market returns${e.net ? "" : ": contributions may be inflating it (Estimate settings can take them out)"}.` : "");
+    ? ` Above ${EST_HIGH}%/yr is well beyond long-run market returns${e.net && e.method === "ends" ? "" : ": contributions may be inflating it"}.` : "");
   if (!proj.advanced[cat]) {
     const r = historyReturn(counted().filter((a) => a.category === cat && !a.isLiability), monthlyFor(cat));
     if (r.error) { estStatus[cat] = { bad: true, text: `Couldn't estimate: ${r.error}. The return was left as it was.` }; return; }
@@ -4537,6 +4556,10 @@ function buildProjForm() {
       proj.acctReturns[d.acctReturn] = clampNum(el.value, -99.9, 1e6, 0);
     } else if (el.id === "projYears") {
       proj.years = Math.round(clampNum(el.value, 1, 60, proj.years));
+    } else if (el.id === "projRetire") {
+      const y = parseInt(el.value, 10);
+      if (el.value.trim() === "" || !(y > PROJ_BASE_YEAR && y <= PROJ_BASE_YEAR + 80)) delete proj.retire[state.owner];
+      else proj.retire[state.owner] = y;
     } else if (el.id === "projInflation") {
       proj.inflation = clampNum(el.value, 0, 20, 0);
     } else if (el.id === "projRaisePct") {
@@ -4572,10 +4595,11 @@ function buildProjForm() {
       renderProjection();
       return;
     }
-    if (/^est(Range|Split|From|To|N|Net)$/.test(e.target.id)) {
+    if (/^est(Method|Range|Split|From|To|N|Net)$/.test(e.target.id)) {
       const el = e.target;
       proj.est = estSet();
-      if (el.id === "estRange") proj.est.range = el.value;
+      if (el.id === "estMethod") proj.est.method = el.value;
+      else if (el.id === "estRange") proj.est.range = el.value;
       else if (el.id === "estSplit") proj.est.split = el.value;
       else if (el.id === "estFrom") proj.est.from = el.value || null;
       else if (el.id === "estTo") proj.est.to = el.value || null;
@@ -4636,7 +4660,10 @@ function syncEstSettings() {
   $("estRange").value = e.range; $("estSplit").value = e.split; $("estN").value = e.n; $("estNet").checked = e.net;
   $("estFrom").value = e.from || ""; $("estTo").value = e.to || "";
   [$("estFrom"), $("estTo")].forEach((x) => { x.min = ALL_DATES[0]; x.max = ALL_DATES[LAST]; });
-  $("estCustom").hidden = e.range !== "custom"; $("estNWrap").hidden = e.split !== "n";
+  $("estMethod").value = e.method;
+  const trend = e.method === "trend";
+  $("estCustom").hidden = e.range !== "custom"; $("estNWrap").hidden = trend || e.split !== "n";
+  $("estSplitFld").hidden = trend; $("estNet").disabled = trend;
 }
 
 /* Rebuild the form only when its shape changes — a new owner view or a group
@@ -4717,7 +4744,7 @@ function project() {
       baseline: startNet + contributed + paidDown });
   };
   snap(0);
-  for (let m = 1; m <= proj.years * 12; m++) {
+  for (let m = 1; m <= projHorizon() * 12; m++) {
     const f = stepUp(m), d = deflator(m);
     let freed = 0;
     groups.forEach((g, j) => g.pots.forEach((p, k) => {
@@ -4739,11 +4766,16 @@ function project() {
     });
     if (m % 12 === 0) snap(m);
   }
-  return { groups, props, loans, flat, startNet, perMonth, finalMonthly: perMonth * stepUp(proj.years * 12), rows };
+  return { groups, props, loans, flat, startNet, perMonth, finalMonthly: perMonth * stepUp(projHorizon() * 12), rows };
 }
 
 function renderProjection() {
   syncProjInputs();
+  const retEl = document.getElementById("projRetire");
+  retEl.min = PROJ_BASE_YEAR + 1; retEl.max = PROJ_BASE_YEAR + 80;
+  if (document.activeElement !== retEl) retEl.value = retireYear() || "";
+  document.getElementById("projYears").disabled = !!retireYear();
+  document.getElementById("projYears").title = retireYear() ? "Set by the retirement year" : "";
   const P = project();
   const rows = P.rows, n = rows.length, end = rows[n - 1];
   const baseYear = asDate(ALL_DATES[LAST]).getFullYear();
@@ -4756,7 +4788,7 @@ function renderProjection() {
     `Starting from balances on ${longDate(ALL_DATES[LAST])}`
     + (state.owner === "all" ? " for everyone." : ` for ${state.owner}.`)
     + (excludedHere().length ? ` Excluding ${excludedLabel(excludedHere())}.` : "")
-    + (OWNERS.length > 1 ? " Group contributions are saved separately for each owner view; per-account settings stay with the account." : "");
+    ;
   document.querySelectorAll("[data-loan-sum]").forEach((el) => {
     const a = DATA.accounts.find((x) => x.name === el.dataset.loanSum);
     if (!a) return;
@@ -4783,7 +4815,7 @@ function renderProjection() {
     { label: `Net worth in ${yearOf(end)}`, value: money(end.net), sub: `from ${money(P.startNet)} today` },
     { label: "Contributions", value: money(end.contributed), sub: (proj.raiseOn && proj.raisePct > 0 && P.perMonth > 0
       ? `${money(P.perMonth)} → ${money(P.finalMonthly)}/mo`
-      : `${money(P.perMonth)}/mo for ${plural(proj.years, "year")}`) + freedNote },
+      : `${money(P.perMonth)}/mo for ${plural(projHorizon(), "year")}`) + freedNote },
   ].concat(P.loans.length ? [{ label: "Loans paid down", value: money(end.paidDown),
       sub: paidOffIn.length === P.loans.length
         ? (P.loans.length === 1 ? `${P.loans[0].name} paid off ${monthAfter(P.loans[0].paidOff)}` : `all paid off by ${monthAfter(Math.max.apply(null, P.loans.map((x) => x.paidOff)))}`)
