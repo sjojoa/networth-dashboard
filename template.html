@@ -765,6 +765,24 @@
   .proj-acct .anm { font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
   .proj-acct .chip { margin-left: 0; }
   .est-pick { margin: 0; accent-color: var(--c-1); }
+  .tgt-row { display: grid; grid-template-columns: minmax(120px, 1.1fr) minmax(120px, 2fr) minmax(150px, auto) 84px minmax(140px, auto);
+    grid-template-areas: "nm bar now tgt move"; gap: 14px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .tgt-row:last-child { border-bottom: 0; }
+  .al-nm { grid-area: nm; display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
+  .al-sw { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+  .al-now { grid-area: now; color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; }
+  .al-move { grid-area: move; font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
+  .tgt-row.out { opacity: 0.6; }
+  .tgt-bar { grid-area: bar; position: relative; height: 8px; border-radius: 4px; background: var(--ghost); }
+  .tgt-bar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+  .tgt-bar .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text-primary); border-radius: 1px; }
+  .tgt-in { grid-area: tgt; display: flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; }
+  .tgt-in input { flex: 1; width: 100%; min-width: 0; border: 0; background: none; font: inherit; color: var(--text-primary); padding: 5px 0; outline: none; text-align: right; }
+  .al-pct { color: var(--text-muted); margin-left: 3px; }
+  @media (max-width: 760px) {
+    .tgt-row { grid-template-columns: minmax(0, 1fr) 84px; grid-template-areas: "nm tgt" "bar bar" "now move"; gap: 8px 12px; }
+    .al-now { text-align: left; }
+  }
   .est-btn { font-size: 12px; padding: 3px 10px; min-height: 26px; margin: 8px 0 0 12px; }
   .est-note { margin-top: 6px; }
   .est-note.bad { color: var(--down); }
@@ -933,6 +951,12 @@
     <div class="note" id="assetNote"></div>
     <div class="legend" id="assetLegend"></div>
     <div class="plot" id="assetPlot"><div class="tip" id="assetTip"></div></div>
+  </div>
+
+  <div class="card" id="allocCard">
+    <h2>Target allocation <span class="help" tabindex="0" role="note" aria-label="About target allocation">?<span class="help-tip">Compares today's mix of assets with the mix you want, and shows how much to add to or move out of each category to get there. Leave a target blank to leave that category out (your home, say): the rest are compared among themselves. Debts aren't included. Targets are kept in this browser and apply to every owner view.</span></span></h2>
+    <div class="note" id="allocNote"></div>
+    <div id="allocRows"></div>
   </div>
 
   <div class="grid2">
@@ -4055,6 +4079,56 @@ function renderDonut(idx) {
     + `<span class="nm">${esc(x.c)}</span><span class="vl">${money(x.v)}</span><span class="pc">${((x.v / total) * 100).toFixed(0)}%</span></div>`).join("");
 }
 
+/* Target allocation: today's assets by category against target percentages (kept in proj.alloc, so
+   the settings backup carries them). A blank target leaves that category out of the comparison. */
+let allocKey = null;
+function renderAllocation() {
+  const assets = counted().filter((a) => !a.isLiability);
+  const val = (c) => assets.filter((a) => a.category === c).reduce((t, a) => t + a.series[LAST], 0);
+  const tgt = (c) => (isFinite(proj.alloc[c]) ? proj.alloc[c] : null);
+  const cats = ASSET_CATS.filter((c) => val(c) > CENT || tgt(c) !== null);
+  const box = document.getElementById("allocRows");
+  const key = state.owner + "|" + cats.join(",");
+  if (allocKey !== key) {
+    allocKey = key;
+    box.innerHTML = cats.length ? cats.map((c) => `<div class="tgt-row" data-alloc-row="${esc(c)}">`
+      + `<span class="al-nm"><span class="al-sw" style="background: var(${catVar[c] || "--c-5"})"></span>${esc(c)}</span>`
+      + `<span class="tgt-bar"><span class="fill" style="background: var(${catVar[c] || "--c-5"})"></span><span class="mark"></span></span>`
+      + `<span class="al-now"></span>`
+      + `<span class="tgt-in"><input type="number" min="0" max="100" step="1" inputmode="decimal" data-alloc="${esc(c)}" aria-label="Target for ${esc(c)}" placeholder="—"><span class="al-pct">%</span></span>`
+      + `<span class="al-move"></span></div>`).join("") : `<div class="note">No assets in this view.</div>`;
+    box.querySelectorAll("[data-alloc]").forEach((el) => { const t = tgt(el.dataset.alloc); el.value = t === null ? "" : t; });
+  }
+  const targeted = cats.filter((c) => tgt(c) !== null);
+  const inBase = (c) => !targeted.length || tgt(c) !== null;
+  const base = cats.filter(inBase).reduce((t, c) => t + Math.max(0, val(c)), 0);
+  const sum = targeted.reduce((t, c) => t + tgt(c), 0), ready = targeted.length && Math.abs(sum - 100) < 0.05;
+  let toMove = 0;
+  cats.forEach((c) => {
+    const row = box.querySelector(`[data-alloc-row="${CSS.escape(c)}"]`);
+    if (!row) return;
+    const v = val(c), share = inBase(c) && base > 0 ? (Math.max(0, v) / base) * 100 : null;
+    row.classList.toggle("out", !inBase(c));
+    row.querySelector(".fill").style.width = `${share === null ? 0 : Math.min(100, share)}%`;
+    const mark = row.querySelector(".mark");
+    mark.hidden = tgt(c) === null;
+    mark.style.left = `${Math.min(100, tgt(c) || 0)}%`;
+    row.querySelector(".al-now").textContent = `${money(v)}${share === null ? " · left out" : ` · ${share.toFixed(1)}%`}`;
+    const mv = row.querySelector(".al-move");
+    mv.className = "al-move";
+    if (!ready || tgt(c) === null) { mv.textContent = ""; return; }
+    const diff = (tgt(c) / 100) * base - Math.max(0, v);
+    if (Math.abs(diff) < Math.max(1, base * 0.005)) { mv.textContent = "On target"; return; }
+    if (diff > 0) toMove += diff;
+    mv.textContent = diff > 0 ? `Add ${money(diff)}` : `Move out ${money(-diff)}`;
+    mv.classList.add(diff > 0 ? "up" : "down");
+  });
+  document.getElementById("allocNote").textContent = `Assets on ${longDate(ALL_DATES[LAST])} · `
+    + (!targeted.length ? "type a target % for each category to compare. Leave one blank to leave it out."
+      : !ready ? `the targets add up to ${Math.round(sum * 10) / 10}%; they need to add up to 100%.`
+      : toMove > 0 ? `${money(toMove)} to move to reach the targets.` : "on target.");
+}
+
 /* Under the net worth chart: each owner's share at the end of the range, and a one-line takeaway. */
 function renderNetWorthExtras(idx) {
   const a0 = idx[0], a1 = idx[idx.length - 1];
@@ -4197,12 +4271,12 @@ const PROJ_GROUPS = [
 const PROJ_KEY = "nw-projection";
 const projVar = (cat) => catVar[cat] || CATEGORY_VAR_FIXED[cat] || "--c-5";
 const proj = (() => {
-  const base = { years: 30, inflation: 3, real: false, raiseOn: false, raisePct: 3, returns: {}, monthly: {}, advanced: {}, acctReturns: {}, acctMonthly: {}, loans: {}, appreciation: {}, estimate: {}, retire: {} };
+  const base = { years: 30, inflation: 3, real: false, raiseOn: false, raisePct: 3, returns: {}, monthly: {}, advanced: {}, acctReturns: {}, acctMonthly: {}, loans: {}, appreciation: {}, estimate: {}, retire: {}, alloc: {} };
   try {
     const saved = JSON.parse(localStorage.getItem(PROJ_KEY));
     if (saved && typeof saved === "object") Object.assign(base, saved);
   } catch (e) { /* storage blocked or corrupt — fall back to defaults */ }
-  ["returns", "monthly", "advanced", "acctReturns", "acctMonthly", "loans", "appreciation", "estimate", "retire"].forEach((k) => {
+  ["returns", "monthly", "advanced", "acctReturns", "acctMonthly", "loans", "appreciation", "estimate", "retire", "alloc"].forEach((k) => {
     if (!base[k] || typeof base[k] !== "object") base[k] = {};
   });
   PROJ_GROUPS.forEach((g) => { if (!isFinite(base.returns[g.cat])) base.returns[g.cat] = g.ret; });
@@ -6587,6 +6661,7 @@ function renderAll() {
   renderNetWorthExtras(idx);
   renderDonut(idx);
   renderAssets(idx);
+  renderAllocation();
   renderLiabilities(idx);
   renderChange(idx);
   renderBoard(idx);
@@ -6753,6 +6828,14 @@ document.getElementById("entImport").hidden = !DATA.hosted;
 
 buildControls();
 buildProjForm();
+document.getElementById("allocRows").addEventListener("input", (e) => {
+  const c = e.target.dataset.alloc;
+  if (!c) return;
+  if (e.target.value.trim() === "") delete proj.alloc[c];
+  else proj.alloc[c] = clampNum(e.target.value, 0, 100, 0);
+  saveProj();
+  renderAllocation();
+});
 buildEntries();
 /* A help tip opens to the right of its "?"; one that would run off the screen (or out of its dialog) opens to the left instead. */
 ["mouseover", "focusin"].forEach((type) => document.addEventListener(type, (e) => {
