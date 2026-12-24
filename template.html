@@ -953,12 +953,6 @@
     <div class="plot" id="assetPlot"><div class="tip" id="assetTip"></div></div>
   </div>
 
-  <div class="card" id="allocCard">
-    <h2>Target allocation <span class="help" tabindex="0" role="note" aria-label="About target allocation">?<span class="help-tip">Compares today's mix of assets with the mix you want, and shows how much to add to or move out of each category to get there. Leave a target blank to leave that category out (your home, say): the rest are compared among themselves. Debts aren't included. Targets are kept in this browser and apply to every owner view.</span></span></h2>
-    <div class="note" id="allocNote"></div>
-    <div id="allocRows"></div>
-  </div>
-
   <div class="grid2">
     <div class="card">
       <h2 id="liabTitle">Balances owed</h2>
@@ -1333,6 +1327,11 @@
         </div>
       </div>
       <div id="goalAlloc" hidden></div>
+      <div class="card" id="allocCard" style="margin-top:16px">
+        <h2>Target allocation <span class="help" tabindex="0" role="note" aria-label="About target allocation">?<span class="help-tip">Compares today's mix of assets with the mix you want, and shows how much to add to or move out of each category to get there. Leave a target blank to leave that category out (your home, say): the rest are compared among themselves. It always covers the whole household. Debts aren't included. Targets are kept in this browser.</span></span></h2>
+        <div class="note" id="allocNote"></div>
+        <div id="allocRows"></div>
+      </div>
     </div>
   </div>
 </main>
@@ -6661,7 +6660,7 @@ function renderAll() {
   renderNetWorthExtras(idx);
   renderDonut(idx);
   renderAssets(idx);
-  renderAllocation();
+  withHousehold(renderAllocation);   // shown on the Goals tab, which has no owner filter
   renderLiabilities(idx);
   renderChange(idx);
   renderBoard(idx);
@@ -6834,7 +6833,7 @@ document.getElementById("allocRows").addEventListener("input", (e) => {
   if (e.target.value.trim() === "") delete proj.alloc[c];
   else proj.alloc[c] = clampNum(e.target.value, 0, 100, 0);
   saveProj();
-  renderAllocation();
+  withHousehold(renderAllocation);
 });
 buildEntries();
 /* A help tip opens to the right of its "?"; one that would run off the screen (or out of its dialog) opens to the left instead. */
