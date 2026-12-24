@@ -3699,7 +3699,7 @@ function goalState(g, shares) {
   }
   let st;
   if (net >= g.target) st = status("done", "Reached");
-  else if (reach === null) st = status("behind", `Not within ${projHorizon()} years`);
+  else if (reach === null) st = status("behind", `Not within ${withHousehold(projHorizon)} years`);
   else if (reach <= months) st = status("ok", `On track · about ${monthAfter(reach)}`);
   else st = status("behind", `Behind · about ${monthAfter(reach)}`);
   return { g, acct: null, months, plan: 0, net, target: g.target, left: Math.max(0, g.target - net), pct: g.target > 0 ? Math.max(0, Math.min(1, net / g.target)) : 0, reach, status: st };
@@ -3737,7 +3737,7 @@ function goalCard(s) {
   } else {
     big = `${money(s.net)} <span class="sub">of ${money(s.target)}</span>`;
     row = `<span>${Math.round(s.pct * 100)}% there</span><span>${s.left > CENT ? `${money(s.left)} to go` : "Reached"}</span>`;
-    meta = [["Target date", monthYear(g.date)], ["Projection reaches it", s.reach === null ? `Not within ${projHorizon()} yrs` : s.reach === 0 ? "Already" : monthAfter(s.reach)]];
+    meta = [["Target date", monthYear(g.date)], ["Projection reaches it", s.reach === null ? `Not within ${withHousehold(projHorizon)} yrs` : s.reach === 0 ? "Already" : monthAfter(s.reach)]];
   }
   return `<div class="card goal-card"><div class="goal-top"><span class="goal-ic">${goalIcon[g.kind]}</span>`
     + `<span class="goal-chip ${s.status.cls}">${esc(s.status.label)}</span></div>`

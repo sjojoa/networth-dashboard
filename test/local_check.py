@@ -115,6 +115,13 @@ RUN = r"""
       try { await api("POST", "/api/snapshots", { date: "2026-12-04", balances: [[EDIT.accounts[0].id, 1]] }); out.otherTab = "accepted"; } catch (e) { out.otherTab = e.message; }
       try { await saveToWorkbook(); out.otherTabSave = "accepted"; } catch (e) { out.otherTabSave = e.message; }
       localStorage.setItem(k, was);
+  // Estimate from history, on known answers (template.html periodReturn / historyReturn).
+  { const i = Math.pow(1.06, 1 / 12) - 1, end = 10000 * Math.pow(1 + i, 24) + 300 * (Math.pow(1 + i, 24) - 1) / i;
+    const steady = (bump) => ({ series: ALL_DATES.map((d, k) => 1000 * Math.pow(1.08, daysBetween(0, k) / 365.25) * (k === LAST ? bump : 1)) });
+    const keep = proj.est, est = (method) => { proj.est = { method }; return historyReturn([steady(1)], 0).value; };
+    out.estimate = { net: Math.round(periodReturn(10000, end, 24 * 365.25 / 12, 300) * 1000) / 10, ends: est("ends"), trend: est("trend"),
+      trendBump: (proj.est = { method: "trend" }, historyReturn([steady(1.1)], 0).value) };
+    proj.est = keep; }
       out.ops = LOCAL.store.ops;
       out.expect = { dates: DATA.dates, accounts: DATA.accounts.map((a) => ({ name: a.name, series: a.series, closed: a.closed })), edit: EDIT.accounts };
       out.errors = __errors;
@@ -221,6 +228,10 @@ def main():
         fails.append(("a change from a stale tab was not refused", out["otherTab"], out["otherTabSave"]))
     if out["key"] != "nw-local-edits:" + expected["bookId"]:
         fails.append(("edits not kept under the workbook's id", out["key"]))
+    est = out.get("estimate") or {}
+    print("estimate on known answers:", est)
+    if est.get("net") != 6.0 or est.get("ends") != 8.0 or est.get("trend") != 8.0 or not (est.get("trendBump", 99) < 9):
+        fails.append(("Estimate from history is off on known answers (want net 6, ends 8, trend 8, trend with a high last statement under 9)", est))
     if "changed since this dashboard was built" not in out["stale"]:
         fails.append(("stale workbook accepted", out["stale"]))
     # Save to workbook, read back by build_dashboard.py
