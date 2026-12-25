@@ -1969,10 +1969,22 @@ const RANGES = [
   { id: "custom", label: "Custom", title: "Pick your own dates" },
 ];
 
-const EXCL_KEY = "nw-excluded";
+/* Settings kept in this browser are stored per household (hosted) or per workbook (local), so two
+   households, or the sample and a real tracker, don't share exclusions, returns or targets. */
+const STORE_SCOPE = DATA.household ? "h" + DATA.household.id : (typeof LOCAL !== "undefined" && LOCAL && LOCAL.raw.bookId) || "";
+const scopedKey = (base) => `${base}:${STORE_SCOPE}`;
+function readScoped(base) {
+  // The first read after the change takes over the old shared name once, so nobody loses what they set.
+  try {
+    let v = localStorage.getItem(scopedKey(base));
+    if (v === null && (v = localStorage.getItem(base)) !== null) { localStorage.setItem(scopedKey(base), v); localStorage.removeItem(base); }
+    return v;
+  } catch (e) { return null; }
+}
+const EXCL_KEY = scopedKey("nw-excluded");
 function loadExcluded() {
   try {
-    const saved = JSON.parse(localStorage.getItem(EXCL_KEY));
+    const saved = JSON.parse(readScoped("nw-excluded"));
     if (Array.isArray(saved)) return new Set(saved.filter((n) => typeof n === "string"));
   } catch (e) { /* storage blocked or corrupt */ }
   return new Set();
@@ -4267,12 +4279,12 @@ const PROJ_GROUPS = [
   { cat: "Retirement", label: "Retirement", ret: 7 },
   { cat: "Bonds", label: "Bonds", ret: 4 },
 ];
-const PROJ_KEY = "nw-projection";
+const PROJ_KEY = scopedKey("nw-projection");
 const projVar = (cat) => catVar[cat] || CATEGORY_VAR_FIXED[cat] || "--c-5";
 const proj = (() => {
   const base = { years: 30, inflation: 3, real: false, raiseOn: false, raisePct: 3, returns: {}, monthly: {}, advanced: {}, acctReturns: {}, acctMonthly: {}, loans: {}, appreciation: {}, estimate: {}, retire: {}, alloc: {} };
   try {
-    const saved = JSON.parse(localStorage.getItem(PROJ_KEY));
+    const saved = JSON.parse(readScoped("nw-projection"));
     if (saved && typeof saved === "object") Object.assign(base, saved);
   } catch (e) { /* storage blocked or corrupt — fall back to defaults */ }
   ["returns", "monthly", "advanced", "acctReturns", "acctMonthly", "loans", "appreciation", "estimate", "retire", "alloc"].forEach((k) => {
@@ -4285,6 +4297,15 @@ const proj = (() => {
 const PROJ_BASE_YEAR = asDate(ALL_DATES[LAST]).getFullYear();
 const retireYear = () => { const y = proj.retire[state.owner]; return Number.isInteger(y) && y > PROJ_BASE_YEAR ? y : null; };
 const projHorizon = () => (retireYear() ? retireYear() - PROJ_BASE_YEAR : proj.years);
+/* After an account rename: its exclusion and Projection settings, kept by name in this browser, follow it. */
+function renameAccountSettings(from, to) {
+  if (!from || from === to) return;
+  ["acctReturns", "acctMonthly", "loans", "appreciation", "estimate"].forEach((k) => {
+    if (from in proj[k]) { proj[k][to] = proj[k][from]; delete proj[k][from]; }
+  });
+  saveProj();
+  if (state.excluded.has(from)) { state.excluded.delete(from); state.excluded.add(to); saveExcluded(); }
+}
 function saveProj() {
   try { localStorage.setItem(PROJ_KEY, JSON.stringify(proj)); } catch (e) { /* not persisted; still works */ }
 }
@@ -6296,7 +6317,11 @@ async function saveAccount(e) {
   $id("acctDlgSave").disabled = true; st.classList.remove("bad"); st.textContent = "Saving…";
   try {
     if (acctEditing === null) await api("POST", "/api/accounts", body);
-    else await api("PUT", `/api/accounts/${detailAt(acctEditing).id}`, body);
+    else {
+      const before = DATA.accounts[acctEditing].name;
+      await api("PUT", `/api/accounts/${detailAt(acctEditing).id}`, body);
+      renameAccountSettings(before, name);
+    }
     savedReload(acctEditing === null ? `Added "${name}".` : `Saved "${name}".`);
   } catch (err) {
     st.textContent = err.message + " Nothing was saved."; st.classList.add("bad");
@@ -6827,6 +6852,17 @@ document.getElementById("entImport").hidden = !DATA.hosted;
 
 buildControls();
 buildProjForm();
+/* Another tab changed these settings: take its copy, so this tab's next save doesn't write over it. */
+window.addEventListener("storage", (e) => {
+  if (e.key === PROJ_KEY) {
+    try { const v = JSON.parse(e.newValue || "{}"); if (v && typeof v === "object") Object.assign(proj, v); } catch (err) { return; }
+    projFormKey = allocKey = null;
+    renderAll();
+  } else if (e.key === EXCL_KEY) {
+    state.excluded = loadExcluded();
+    renderAll();
+  }
+});
 document.getElementById("allocRows").addEventListener("input", (e) => {
   const c = e.target.dataset.alloc;
   if (!c) return;
