@@ -1702,7 +1702,12 @@ function applyOp(S, op) {
   if ((m = path.match(/^\/api\/statements\/(\d+)$/)) && (method === "PUT" || method === "DELETE")) {
     const st = S.statements.find((x) => x.id === +m[1]);
     if (!st) throw new Error("That statement doesn't exist any more. Reload and try again.");
-    if (method === "DELETE") { S.statements = S.statements.filter((x) => x !== st); S.tx = S.tx.filter((t) => t.statement_id !== st.id); return {}; }
+    if (method === "DELETE") {
+      // Its account's recurring ones are caught up again from just before it, so an entry it replaced comes back (as src/db.js deleteStatement).
+      const from = st.first_date && new Date(Date.parse(st.first_date) - 4 * 864e5).toISOString().slice(0, 10);
+      if (from) S.recurring.forEach((r) => { if (r.account_id === st.account_id && r.through && r.through >= from) r.through = from; });
+      S.statements = S.statements.filter((x) => x !== st); S.tx = S.tx.filter((t) => t.statement_id !== st.id); return {};
+    }
     const a = S.accounts.find((x) => x.id === body.accountId);
     if (!a) throw new Error("Pick the account this statement is for.");
     st.account_id = a.id; st.account_name = a.name;
@@ -1745,13 +1750,16 @@ function applyOp(S, op) {
     const t = S.tx.find((x) => x.id === +m[1]), st = t && S.statements.find((x) => x.id === t.statement_id);
     if (!st || st.format !== "manual") throw new Error("Only a transaction added by hand can be changed here. Reload and try again.");
     if (method === "DELETE") { S.tx = S.tx.filter((x) => x !== t); return {}; }
-    Object.assign(t, manualRow(body));
+    const row = manualRow(body);
+    if (row.date !== t.date) t.recurring_id = null;   // moved: an ordinary hand-added one now (as src/db.js updateManual)
+    Object.assign(t, row);
     return {};
   }
   if (method === "POST" && path === "/api/recurring") {
     const a = S.accounts.find((x) => x.id === body.accountId);
     if (!a) throw new Error("Pick the account this statement is for.");
     if (!localIsDate(body.start)) throw new Error("Pick the date of the first one.");
+    if (body.start < "2000-01-01") throw new Error("The first one can't be before 2000.");   // a typo like 0202 would record tens of thousands
     if (!["week", "month", "year"].includes(body.every)) throw new Error("Pick how often it repeats.");
     const r = recurringFrom(body);
     if (r.end !== null && r.end < body.start) throw new Error("The end date is before the first one.");
@@ -1772,7 +1780,8 @@ function applyOp(S, op) {
     // Each occurrence up to today, once; one a statement already has (same amount within 3 days) is left out.
     let nextSt = op.stBase, nextTx = op.txBase, recorded = 0;
     S.recurring.forEach((r) => {
-      const a = S.accounts.find((x) => x.id === r.account_id), dates = a ? localOccurrences(r, body.today, r.through) : [];
+      const room = 50000 - S.tx.length;   // the most transactions a workbook holds, as for statements
+      const a = S.accounts.find((x) => x.id === r.account_id), dates = a && room > 0 ? localOccurrences(r, body.today, r.through, Math.min(600, room)) : [];
       if (!dates.length) return;
       const st = manualSt(a, nextSt);
       if (st.id === nextSt) nextSt++;
@@ -3417,22 +3426,9 @@ function renderStatements() {
   renderRecurring();
 }
 
-/* Recurring transactions: the next date each falls on (as src/db.js occurrences), and the list. */
+/* Recurring transactions: the next date each falls on, and the list. */
 const RC_EVERY = { week: "Every week", month: "Every month", year: "Every year" };
-function nextOccurrence(r, after) {
-  const [y, m, d] = r.start_date.split("-").map(Number);
-  for (let n = 0; n < 5000; n++) {
-    let iso;
-    if (r.every === "week") iso = new Date(Date.UTC(y, m - 1, d + 7 * n)).toISOString().slice(0, 10);
-    else {
-      const months = n * (r.every === "year" ? 12 : 1), yy = y + Math.floor((m - 1 + months) / 12), mm = (m - 1 + months) % 12;
-      iso = `${yy}-${String(mm + 1).padStart(2, "0")}-${String(Math.min(d, new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate())).padStart(2, "0")}`;
-    }
-    if (r.end_date && iso > r.end_date) return null;
-    if (iso > after) return iso;
-  }
-  return null;
-}
+const nextOccurrence = (r, after) => localOccurrences(r, "9999-12-31", after, 1)[0] || null;
 function renderRecurring() {
   $id("rcNote").textContent = TX.recurring.length ? `${plural(TX.recurring.length, "recurring transaction")} · recorded up to today`
     : "Rent, a subscription, a fixed bill: add one with + Add transaction and pick how often it repeats.";

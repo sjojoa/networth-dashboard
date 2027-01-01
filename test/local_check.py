@@ -326,6 +326,17 @@ MANUAL_PROBE = r"""<pre id="mOut"></pre><script>setTimeout(async () => {
       g = await tx(); o.rentAgain = g.transactions.filter((t) => t.recurring_id).length;
       o.up = await api("POST", "/api/statements", { accountId: acct, source: "aug.csv", format: "csv", rows: [["2026-08-02", "ACH LANDLORD", -150000, null], ["2026-08-03", "Pizza", -1800, null]] });
       g = await tx(); o.after = [g.transactions.filter((t) => t.recurring_id).map((t) => t.date).sort(), (g.transactions.find((t) => t.description === "ACH LANDLORD") || {}).category];
+      // On a copy (the saved workbook below stays as it is): deleting the statement brings the replaced rent back,
+      // moving a rent entry onto another of its dates makes it an ordinary one, and a start in 0202 is refused.
+      const S2 = structuredClone(LOCAL.state);
+      applyOp(S2, { method: "DELETE", path: `/api/statements/${o.up.id}` });
+      applyOp(S2, { method: "POST", path: "/local/record-recurring", body: { today: "2026-08-20" }, txBase: 1e6, stBase: 1e6 });
+      o.back = S2.tx.filter((t) => t.recurring_id).map((t) => t.date).sort();
+      const july = S2.tx.find((t) => t.recurring_id && t.date === "2026-07-01");
+      applyOp(S2, { method: "PUT", path: `/api/transactions/manual/${july.id}`, body: { date: "2026-06-01", description: "Rent", amount: -150000, category: "Home & bills" } });
+      o.moved = july.recurring_id;
+      try { applyOp(S2, { method: "POST", path: "/api/recurring", id: 1e6 + 5, body: { accountId: acct, description: "Gym", amount: -4000, every: "week", start: "0202-01-01" } }); o.typo = "accepted"; }
+      catch (e) { o.typo = String(e.message); }
       const out = await patchWorkbook(Uint8Array.from(atob(window.__BOOK), (c) => c.charCodeAt(0)));
       let bin = ""; for (let i = 0; i < out.length; i += 8192) bin += String.fromCharCode(...out.subarray(i, i + 8192));
       o.saved = btoa(bin);
@@ -362,6 +373,8 @@ def manual_and_recurring(tmp):
         fails.append(("recurring recorded once, up to today", o.get("rent"), o.get("rentAgain")))
     if (o.get("up") or {}).get("replaced") != 1 or o.get("after") != [["2026-05-01", "2026-06-01", "2026-07-01"], "Home & bills"]:
         fails.append(("a statement row replaces the recurring entry and keeps its category", o.get("up"), o.get("after")))
+    if o.get("back") != ["2026-05-01", "2026-06-01", "2026-07-01", "2026-08-01"] or o.get("moved") is not None or "2000" not in str(o.get("typo")):
+        fails.append(("deleting a statement brings back what it replaced; a moved entry; a 0202 start", o.get("back"), o.get("moved"), o.get("typo")))
     (work / "NetWorthTracker.xlsx").write_bytes(base64.b64decode(o["saved"]))
     t = build_dashboard.extract(work / "NetWorthTracker.xlsx")["txStore"]
     have = sorted((x["date"], x["description"], x["amount"], x["category"], bool(x["recurring_id"])) for x in t["transactions"])
