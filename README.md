@@ -7,7 +7,44 @@ machine — the whole thing is one `.html` file you open by double-clicking.
 You keep tracking balances in Excel (or Numbers, or LibreOffice) the way you
 already do. This reads the workbook and renders it.
 
-![dashboard](docs/screenshot.png)
+![The Overview tab: net worth, this month's money in and card spending, net worth over time, and where it sits](docs/overview.png)
+
+<details>
+<summary><b>See every tab</b> (all numbers are the invented sample data)</summary>
+
+**Projection.** Where today's balances could be in 30 years, or by your retirement year, with an
+estimate of each group's return from your own history.
+
+![Projection tab](docs/projection.png)
+
+**Goals.** An emergency fund held in two accounts, a trip, a car loan paid off by a date, a net worth
+target, and a target mix of assets with how much to move to reach it.
+
+![Goals tab](docs/goals.png)
+
+**Transactions (beta).** Bank and card statements read in the browser, transfers between your own
+accounts matched, categories and rules, and rent added once as a recurring transaction.
+
+![Transactions tab](docs/transactions.png)
+
+**Spending (beta).** Money in and card spending month by month, worked out from your balances.
+
+![Spending tab](docs/spending.png)
+
+**Accounts** and **Update balances.** Each account's details, and every snapshot, editable in the page
+and written back to your workbook with **Save to workbook**.
+
+![Accounts tab](docs/accounts.png)
+
+![Update balances tab](docs/update-balances.png)
+
+**Dark mode.**
+
+![The Overview in dark mode](docs/overview-dark.png)
+
+Remake these after a change with `python3 docs/make_screenshots.py` (uses the sample workbook only).
+
+</details>
 
 ## Quick start
 
