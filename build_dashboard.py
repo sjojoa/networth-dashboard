@@ -266,8 +266,9 @@ def statements_and_transactions(sheets, account_id):
     tab's Save to workbook: uploaded statements, and one row per transaction
     (amounts in dollars here, kept as cents by the page)."""
     st_rows, tx_rows = sheet_table(sheets, "Statements"), sheet_table(sheets, "Transactions")
+    recurring = recurring_rules(sheet_table(sheets, "Recurring"), account_id)
     if st_rows is None and tx_rows is None:
-        return {"statements": [], "transactions": []}
+        return {"statements": [], "transactions": [], "recurring": recurring}
     statements = []
     for r in st_rows or []:
         sid, acct = r.get("statement"), r.get("account")
@@ -293,8 +294,26 @@ def statements_and_transactions(sheets, account_id):
             "description": str(r.get("description") or "(no description)"), "amount": int(round(amount * 100)),
             "category": (str(r.get("category")).strip() or None) if r.get("category") is not None else None,
             "kind": kind if kind in ("transfer", "normal") else None,
+            "recurring_id": int(r["recurring"]) if isinstance(r.get("recurring"), (int, float)) and r.get("recurring") else None,
         })
-    return {"statements": statements, "transactions": transactions}
+    return {"statements": statements, "transactions": transactions, "recurring": recurring}
+
+
+def recurring_rules(rows, account_id):
+    """The optional Recurring sheet: rent, a subscription. Each is recorded as a transaction on its dates by
+    the page; "Recorded through" is the last date done, so a deleted one isn't recorded again."""
+    out = []
+    for r in rows or []:
+        rid, acct, amount, every, start = r.get("recurring"), r.get("account"), r.get("amount"), str(r.get("every") or "").strip().lower(), iso_date(r.get("start"))
+        if not isinstance(rid, (int, float)) or not isinstance(acct, str) or not isinstance(amount, (int, float)) or every not in ("week", "month", "year") or not start:
+            continue
+        out.append({
+            "id": int(rid), "account_id": account_id.get(acct.strip().lower()), "account_name": acct.strip(),
+            "description": str(r.get("description") or "(no description)"), "amount": int(round(amount * 100)),
+            "category": (str(r.get("category")).strip() or None) if r.get("category") is not None else None,
+            "every": every, "start_date": start, "end_date": iso_date(r.get("end")), "through": iso_date(r.get("recorded through")),
+        })
+    return out
 
 
 NUMBER_TEXT = re.compile(r"^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$", re.I)

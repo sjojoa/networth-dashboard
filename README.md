@@ -182,10 +182,19 @@ row, rules ("description contains *Whole Foods* → Groceries"), filters, search
 **Export CSV**, a check of each statement's ending balance against the snapshot
 that day, and Delete per statement. PDF statements aren't read yet.
 
+**+ Add transaction** types one in by hand (cash, a card you don't export), or
+one that repeats every week, month or year, like rent or a subscription. A
+recurring one is recorded as a transaction on each of its dates, up to today.
+When a statement you upload for that account has the same amount within 3 days
+of one, the statement's row replaces it and keeps its category, so nothing is
+counted twice. The tab is a stand-alone look: nothing on it feeds the
+Overview, Spending, Goals or Projection, which use your balance snapshots.
+
 Transactions are saved to the workbook with **Save to workbook**, on a
 **Transactions** sheet (one row each: date, account, description, amount,
-category, kind, statement) and a small **Statements** sheet (one row per file
-added). Rules and remembered CSV layouts are kept in this browser, like goals.
+category, kind, statement, recurring), a small **Statements** sheet (one row per
+file added, plus one "Added by hand" per account) and a **Recurring** sheet (one
+row per recurring transaction, with the last date already recorded). Rules and remembered CSV layouts are kept in this browser, like goals.
 
 **Built but not thoroughly tested:** so far it has only been tried with made-up
 statements like the one in `test/statements/`, so check each statement's
@@ -280,7 +289,7 @@ per account, matched by name, with any of these headings in row 1:
 | `Status` | `Open` or `Closed`. Blank: decided by the balances (see below) |
 | `Credit limit`, `Interest rate` | For cards; the rate for cash and loans too |
 
-The **Transactions** and **Statements** sheets work the same way: written by
+The **Transactions**, **Statements** and **Recurring** sheets work the same way: written by
 Save to workbook from the Transactions tab, and read back when the dashboard is
 built.
 
