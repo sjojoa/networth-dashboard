@@ -765,6 +765,9 @@
   .proj-acct .anm { font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
   .proj-acct .chip { margin-left: 0; }
   .est-pick { margin: 0; accent-color: var(--c-1); }
+  .tx-alone { margin: 0 0 12px; }
+  .tx-edit { min-height: 0; padding: 0 2px; font-size: inherit; }
+  #manForm .field input[type="text"] { flex: 1; min-width: 0; }
   .tgt-row { display: grid; grid-template-columns: minmax(120px, 1.1fr) minmax(120px, 2fr) minmax(150px, auto) 84px minmax(140px, auto);
     grid-template-areas: "nm bar now tgt move"; gap: 14px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
   .tgt-row:last-child { border-bottom: 0; }
@@ -1251,6 +1254,8 @@
     <div class="flash" id="txFlash" role="status" hidden></div>
     <div class="beta-note" id="txBetaNote"><b>Beta.</b> Transactions is built but hasn't been thoroughly tested yet, only with made-up statements.
       Check the preview before saving, and compare the totals with your bank's. PDF statements aren't read: download CSV or OFX/QFX instead.</div>
+    <div class="note tx-alone"><b>A stand-alone look.</b> Nothing on this tab feeds the rest of the dashboard: Overview, Spending, Goals
+      and Projection are worked out from your balance snapshots only.</div>
     <div class="kpis" id="txKpis"></div>
 
     <div class="card stack">
@@ -1258,6 +1263,7 @@
         <div><h2>All transactions</h2><div class="note" id="txNote"></div></div>
         <div class="acct-actions tx-actions">
           <label class="file-btn primary-file" id="txUploadBtn" title="Read a CSV or OFX/QFX statement in your browser, then check it before saving">Upload statement<input type="file" id="txFile" accept=".csv,.ofx,.qfx,.txt,.pdf,text/csv" hidden></label>
+          <button type="button" id="txAddBtn" title="Type in a transaction, or one that repeats (rent, a subscription)">+ Add transaction</button>
           <button type="button" id="txRulesBtn" title="Categories filled in automatically by what the description contains">Rules</button>
           <button type="button" id="txExport" title="Download the transactions these filters show">Export CSV</button>
         </div>
@@ -1282,6 +1288,11 @@
     <div class="card stack">
       <div class="card-head"><div><h2>Statements</h2><div class="note" id="stNote"></div></div></div>
       <div class="st-list" id="stList"></div>
+    </div>
+
+    <div class="card stack" id="rcCard">
+      <div class="card-head"><div><h2>Recurring <span class="help" tabindex="0" role="note" aria-label="About recurring transactions">?<span class="help-tip">Each one is recorded as a transaction on its dates, up to today, in the account's <b>Added by hand</b> list. When you upload a statement for that account with the same amount within 3 days of one, the statement's row replaces it (and takes its category), so nothing is counted twice. Changes apply from the next one on; stopping it keeps what's already recorded.</span></span></h2><div class="note" id="rcNote"></div></div></div>
+      <div class="st-list" id="rcList"></div>
     </div>
 
     <div class="card stack tx-explain">
@@ -1409,6 +1420,31 @@
   </div>
 </dialog>
 
+<dialog class="edit-dlg" id="manDlg" aria-labelledby="manTitle">
+  <form id="manForm" novalidate>
+    <h2 id="manTitle">Add a transaction</h2>
+    <p class="note" id="manNote"></p>
+    <label class="field" id="manAcctWrap">Account <select id="manAcct"></select></label>
+    <label class="field" id="manDateWrap"><span id="manDateLabel">Date</span> <input type="date" id="manDate"></label>
+    <label class="field">Description <input type="text" id="manDesc" maxlength="200" placeholder="Rent, farmers market…"></label>
+    <div class="field">Amount
+      <select id="manDir" aria-label="Money in or out"><option value="out">Money out</option><option value="in">Money in</option></select>
+      <input type="text" id="manAmount" inputmode="decimal" placeholder="0.00" aria-label="Amount">
+    </div>
+    <label class="field">Category <select id="manCat"></select></label>
+    <label class="field" id="manEveryWrap">Repeats <select id="manEvery">
+      <option value="">Doesn't repeat</option><option value="week">Every week</option><option value="month">Every month</option><option value="year">Every year</option></select></label>
+    <label class="field" id="manEndWrap" hidden>Ends <input type="date" id="manEnd" aria-label="Last date (optional)"><span class="note">optional</span></label>
+    <div class="edit-status" id="manStatus" role="status"></div>
+    <div class="actions">
+      <button type="button" class="danger" id="manDelete" hidden>Delete</button>
+      <span class="spacer"></span>
+      <button type="button" id="manCancel">Cancel</button>
+      <button type="submit" class="primary" id="manSave">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog class="edit-dlg" id="goalDlg" aria-labelledby="goalDlgTitle">
   <form id="goalForm" novalidate>
     <h2 id="goalDlgTitle">Add a goal</h2>
@@ -1525,7 +1561,8 @@ function localState(raw) {
     accounts: t.accounts.map((a, i) => ({ ...e.accounts[i], name: a.name, owner: a.owner, rawCategory: a.rawCategory, status: a.status })),
     snaps: t.dates.map((d, k) => ({ id: e.snapshotIds[k], date: d, values: t.rows[k].slice() })),
     statements: ((raw.txStore && raw.txStore.statements) || []).map((x) => ({ ...x })),
-    tx: ((raw.txStore && raw.txStore.transactions) || []).map((x) => ({ ...x })),
+    tx: ((raw.txStore && raw.txStore.transactions) || []).map((x) => ({ recurring_id: null, ...x })),
+    recurring: ((raw.txStore && raw.txStore.recurring) || []).map((x) => ({ ...x })),
   };
 }
 /* Statements and transactions, as the server keeps them (src/api.js, src/db.js). Own copies of the
@@ -1562,6 +1599,24 @@ function localNumber(v, what, lo, hi) {
   if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) throw new Error(`${what} must be a number from ${lo} to ${hi}.`);
   return v;
 }
+
+/** The dates a recurring transaction falls on after `after`, up to `upto` and its end (as src/db.js occurrences). */
+function localOccurrences(r, upto, after, max = 600) {
+  const last = r.end_date && r.end_date < upto ? r.end_date : upto, out = [];
+  const [y, m, d] = r.start_date.split("-").map(Number);
+  for (let n = 0; out.length < max; n++) {
+    let iso;
+    if (r.every === "week") iso = new Date(Date.UTC(y, m - 1, d + 7 * n)).toISOString().slice(0, 10);
+    else {
+      const months = n * (r.every === "year" ? 12 : 1), yy = y + Math.floor((m - 1 + months) / 12), mm = (m - 1 + months) % 12;
+      iso = `${yy}-${String(mm + 1).padStart(2, "0")}-${String(Math.min(d, new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate())).padStart(2, "0")}`;
+    }
+    if (iso > last) break;
+    if (!after || iso > after) out.push(iso);
+  }
+  return out;
+}
+const RECURRING_DAYS = 3, dayGap = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
 
 /** Applies one kept edit (an API call) to the state, checking it the way the server would. Returns its result. */
 function applyOp(S, op) {
@@ -1634,8 +1689,15 @@ function applyOp(S, op) {
     S.statements.push({ id: op.id, account_id: a.id, account_name: a.name, source: localText(body.source || "Statement", "The file name", 200),
       format: body.format, first_date: dates[0], last_date: dates[dates.length - 1], ending_balance: endingBalance, ending_date: endingDate,
       uploaded_at: op.at, uploaded_by: null });
-    fresh.forEach((r, k) => S.tx.push({ id: op.txBase + k, statement_id: op.id, date: r.date, description: r.description, amount: r.amount, category: r.category, kind: null }));
-    return { id: op.id, added: fresh.length, skipped: rows.length - fresh.length };
+    fresh.forEach((r, k) => S.tx.push({ id: op.txBase + k, statement_id: op.id, date: r.date, description: r.description, amount: r.amount, category: r.category, kind: null, recurring_id: null }));
+    // A new row with the same amount within 3 days of a recorded recurring entry replaces it, keeping its category.
+    const manual = new Set(S.statements.filter((x) => x.account_id === a.id && x.format === "manual").map((x) => x.id));
+    const added = S.tx.filter((t) => t.statement_id === op.id);
+    const twin = (r, t) => r.recurring_id && manual.has(r.statement_id) && r.amount === t.amount && dayGap(r.date, t.date) <= RECURRING_DAYS;
+    added.forEach((t) => { const r = S.tx.find((x) => twin(x, t)); if (r && t.category === null) t.category = r.category; });
+    const before = S.tx.length;
+    S.tx = S.tx.filter((r) => !added.some((t) => twin(r, t)));
+    return { id: op.id, added: fresh.length, skipped: rows.length - fresh.length, replaced: before - S.tx.length };
   }
   if ((m = path.match(/^\/api\/statements\/(\d+)$/)) && (method === "PUT" || method === "DELETE")) {
     const st = S.statements.find((x) => x.id === +m[1]);
@@ -1645,6 +1707,85 @@ function applyOp(S, op) {
     if (!a) throw new Error("Pick the account this statement is for.");
     st.account_id = a.id; st.account_name = a.name;
     return {};
+  }
+  // Hand-added and recurring transactions (src/api.js, src/db.js): kept in the account's "Added by hand" statement.
+  const manualRow = (b) => {
+    if (!localIsDate(b.date)) throw new Error("Pick a valid date.");
+    const description = localMask(localText(b.description, "The description", 200).replace(/\s+/g, " "));
+    if (!Number.isInteger(b.amount) || b.amount === 0 || Math.abs(b.amount) >= 1e13) throw new Error("Enter an amount (not zero).");
+    return { date: b.date, description, amount: b.amount, category: localCategory(b.category) };
+  };
+  const manualSt = (a, id) => {
+    let st = S.statements.find((x) => x.format === "manual" && x.account_id === a.id);
+    if (!st) {
+      st = { id, account_id: a.id, account_name: a.name, source: "Added by hand", format: "manual", first_date: null, last_date: null,
+             ending_balance: null, ending_date: null, uploaded_at: op.at, uploaded_by: null };
+      S.statements.push(st);
+    }
+    return st;
+  };
+  const recurringFrom = (b) => {
+    const { description, amount, category } = manualRow({ ...b, date: b.start === undefined ? "2000-01-01" : b.start });
+    const end = b.end === null || b.end === undefined || b.end === "" ? null : b.end;
+    if (end !== null && !localIsDate(end)) throw new Error("Pick a valid end date, or leave it blank.");
+    return { description, amount, category, end };
+  };
+  if (method === "POST" && path === "/api/transactions/manual") {
+    const a = S.accounts.find((x) => x.id === body.accountId);
+    if (!a) throw new Error("Pick the account this statement is for.");
+    const row = manualRow(body), had = S.statements.find((x) => x.format === "manual" && x.account_id === a.id);
+    // The same one twice is refused (as the server does), so replaying an edit already saved to the workbook adds nothing.
+    if (had && S.tx.some((t) => t.statement_id === had.id && t.date === row.date && t.description === row.description && t.amount === row.amount)) {
+      throw new Error("That transaction is already there.");
+    }
+    S.tx.push({ id: op.id, statement_id: manualSt(a, op.stId).id, ...row, kind: null, recurring_id: null });
+    return { id: op.id };
+  }
+  if ((m = path.match(/^\/api\/transactions\/manual\/(\d+)$/)) && (method === "PUT" || method === "DELETE")) {
+    const t = S.tx.find((x) => x.id === +m[1]), st = t && S.statements.find((x) => x.id === t.statement_id);
+    if (!st || st.format !== "manual") throw new Error("Only a transaction added by hand can be changed here. Reload and try again.");
+    if (method === "DELETE") { S.tx = S.tx.filter((x) => x !== t); return {}; }
+    Object.assign(t, manualRow(body));
+    return {};
+  }
+  if (method === "POST" && path === "/api/recurring") {
+    const a = S.accounts.find((x) => x.id === body.accountId);
+    if (!a) throw new Error("Pick the account this statement is for.");
+    if (!localIsDate(body.start)) throw new Error("Pick the date of the first one.");
+    if (!["week", "month", "year"].includes(body.every)) throw new Error("Pick how often it repeats.");
+    const r = recurringFrom(body);
+    if (r.end !== null && r.end < body.start) throw new Error("The end date is before the first one.");
+    if (S.recurring.some((x) => x.id === op.id)) throw new Error("That recurring transaction is already there.");   // saved to the workbook already
+    S.recurring.push({ id: op.id, account_id: a.id, account_name: a.name, description: r.description, amount: r.amount, category: r.category,
+      every: body.every, start_date: body.start, end_date: r.end, through: null });
+    return { id: op.id };
+  }
+  if ((m = path.match(/^\/api\/recurring\/(\d+)$/)) && (method === "PUT" || method === "DELETE")) {
+    const r = S.recurring.find((x) => x.id === +m[1]);
+    if (!r) throw new Error("That recurring transaction doesn't exist any more. Reload and try again.");
+    if (method === "DELETE") { S.tx.forEach((t) => { if (t.recurring_id === r.id) t.recurring_id = null; }); S.recurring = S.recurring.filter((x) => x !== r); return {}; }
+    const v = recurringFrom(body);
+    Object.assign(r, { description: v.description, amount: v.amount, category: v.category, end_date: v.end });
+    return {};
+  }
+  if (method === "POST" && path === "/local/record-recurring") {
+    // Each occurrence up to today, once; one a statement already has (same amount within 3 days) is left out.
+    let nextSt = op.stBase, nextTx = op.txBase, recorded = 0;
+    S.recurring.forEach((r) => {
+      const a = S.accounts.find((x) => x.id === r.account_id), dates = a ? localOccurrences(r, body.today, r.through) : [];
+      if (!dates.length) return;
+      const st = manualSt(a, nextSt);
+      if (st.id === nextSt) nextSt++;
+      const uploaded = new Set(S.statements.filter((x) => x.account_id === a.id && x.format !== "manual").map((x) => x.id));
+      dates.forEach((d) => {
+        if (S.tx.some((t) => t.recurring_id === r.id && t.date === d)) return;
+        if (S.tx.some((t) => uploaded.has(t.statement_id) && t.amount === r.amount && dayGap(t.date, d) <= RECURRING_DAYS)) return;
+        S.tx.push({ id: nextTx++, statement_id: st.id, date: d, description: r.description, amount: r.amount, category: r.category, kind: null, recurring_id: r.id });
+        recorded++;
+      });
+      r.through = dates[dates.length - 1];
+    });
+    return { recorded };
   }
   if (method === "PUT" && path === "/api/transactions") {
     const changes = body.changes;
@@ -1709,7 +1850,8 @@ const stateKey = (S) => ({
   accounts: S.accounts.map((a) => [a.name, a.owner, a.rawCategory, a.status, a.type, a.institution, a.last4, a.notes, a.creditLimit, a.interestRate]),
   snaps: S.snaps.map((x) => [x.date, x.values]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)),
   statements: S.statements.map((x) => [x.account_name, x.source, x.first_date, x.last_date, x.ending_balance, x.ending_date]).sort(),
-  tx: S.tx.map((t) => [t.date, t.description, t.amount, t.category, t.kind]).sort(),
+  tx: S.tx.map((t) => [t.date, t.description, t.amount, t.category, t.kind, !!t.recurring_id]).sort(),
+  recurring: S.recurring.map((r) => [r.account_name, r.description, r.amount, r.category, r.every, r.start_date, r.end_date, r.through]).sort(),
 });
 
 /** DATA as the hosted page would see it, from the state: the rules redone by model.js. */
@@ -1762,9 +1904,15 @@ function withLocalEdits(raw) {
 
 /** The local stand-in for the server: checks and keeps the edit, or throws with what to show. */
 async function localApi(method, path, body) {
-  if (method === "GET" && path === "/api/transactions") {
+  if (method === "GET" && path.split("?")[0] === "/api/transactions") {
+    // Recurring transactions due since last time are recorded first, as a change to save, as the server does on this call.
+    const today = (path.match(/today=(\d{4}-\d{2}-\d{2})/) || [])[1] || new Date().toISOString().slice(0, 10), R = LOCAL.state;
+    if (!LOCAL.store.savedAt && R.recurring.some((r) => R.accounts.some((a) => a.id === r.account_id) && localOccurrences(r, today, r.through, 1).length)) {
+      try { await localApi("POST", "/local/record-recurring", { today }); } catch (e) { /* storage full: shown as not recorded */ }
+    }
     const S = LOCAL.state, count = (id) => S.tx.filter((t) => t.statement_id === id).length;
     return {
+      recurring: S.recurring.slice().sort((x, y) => (x.description.toLowerCase() < y.description.toLowerCase() ? -1 : 1)),
       statements: S.statements.map((x) => ({ ...x, count: count(x.id) })).sort((x, y) => (x.uploaded_at < y.uploaded_at ? 1 : x.uploaded_at > y.uploaded_at ? -1 : y.id - x.id)),
       transactions: S.tx.slice().sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : y.id - x.id)),
     };
@@ -1784,6 +1932,13 @@ async function localApi(method, path, body) {
     op.txBase = LOCAL.store.nextTx = LOCAL.state.tx.reduce((n, t) => Math.max(n, t.id + 1), LOCAL.store.nextTx || 10000000);
     op.at = new Date().toISOString();
   }
+  // Hand-added, recurring and recorded ones: ids after any in use (statements, transactions), as above.
+  const S0 = LOCAL.state;
+  const nextStatementId = () => (LOCAL.store.nextStatement = Math.max(0, LOCAL.store.nextStatement || 0, ...S0.statements.map((x) => x.id)) + 1);
+  const nextTxId = () => (LOCAL.store.nextTx = S0.tx.reduce((n, t) => Math.max(n, t.id + 1), LOCAL.store.nextTx || 10000000));
+  if (method === "POST" && path === "/api/transactions/manual") { op.id = nextTxId(); op.stId = nextStatementId(); op.at = new Date().toISOString(); }
+  if (method === "POST" && path === "/api/recurring") op.id = Math.max(0, ...S0.recurring.map((r) => r.id)) + 1;
+  if (method === "POST" && path === "/local/record-recurring") { op.txBase = nextTxId(); op.stBase = nextStatementId(); op.at = new Date().toISOString(); }
   if (method === "PUT" && path === "/api/transactions/rules") {
     // The rules are a setting (kept at once); filling in uncategorized rows with them is a change to save.
     if (!Array.isArray(body.rules) || body.rules.length > 200) throw new Error("Expected a list of up to 200 rules.");
@@ -1813,6 +1968,7 @@ async function localApi(method, path, body) {
   }
   if (acct && acct.name !== before) renameInLocalSettings(before, acct.name);
   if (out && out.id === null && path === "/api/statements") LOCAL.store.ops.pop(), writeLocal(LOCAL.raw, LOCAL.store);   // nothing new: nothing to save
+  if (out && out.recorded === 0 && path === "/local/record-recurring") LOCAL.store.ops.pop(), writeLocal(LOCAL.raw, LOCAL.store);
   if (typeof renderLocalBar === "function" && document.getElementById("localBar")) { renderLocalBar(); renderKept(); }
   return out || {};
 }
@@ -3072,7 +3228,7 @@ function buildSpending() {
    within TX_PAIR_DAYS (and neither side has a category); transfers count as
    neither income nor spending. */
 const TX_PAIR_DAYS = 4, TX_PAGE = 25, TX_CATS = (DATA.tx && DATA.tx.categories) || [];
-const TX = { loaded: false, loading: false, error: "", statements: [], rows: [], rules: (DATA.tx && DATA.tx.rules) || [],
+const TX = { loaded: false, loading: false, error: "", statements: [], rows: [], recurring: [], rules: (DATA.tx && DATA.tx.rules) || [],
              mappings: (DATA.tx && DATA.tx.mappings) || {}, page: 0, range: null, search: "", acct: "", cat: "", type: "", from: "", to: "" };
 const txAccountIndex = (id) => (EDIT ? EDIT.accounts.findIndex((a) => a.id === id) : -1);
 const centsText = (c) => signed(c / 100);
@@ -3082,12 +3238,14 @@ const dayNum = (iso) => Math.round(asDate(iso).getTime() / 86400000);
 async function loadTransactions() {
   TX.loading = true; TX.error = "";
   try {
-    const out = await api("GET", "/api/transactions");
+    // today: recurring transactions are recorded up to the day it is here, not in UTC.
+    const out = await api("GET", `/api/transactions?today=${todayIso()}`);
     TX.statements = out.statements || [];
+    TX.recurring = out.recurring || [];
     const byId = new Map(TX.statements.map((st) => [st.id, st]));
     TX.rows = (out.transactions || []).map((t) => {
       const st = byId.get(t.statement_id), ai = st ? txAccountIndex(st.account_id) : -1;
-      return { ...t, account: ai >= 0 ? DATA.accounts[ai] : null, acctIdx: ai };
+      return { ...t, account: ai >= 0 ? DATA.accounts[ai] : null, acctIdx: ai, manual: !!st && st.format === "manual" };
     });
     TX.loaded = true;
     matchTransfers();
@@ -3186,7 +3344,7 @@ function renderTransactions() {
   if (!TX.rows.length) {
     $id("txFilters").hidden = true; $id("txCount").textContent = ""; $id("txPager").innerHTML = "";
     $id("txTable").innerHTML = `<tbody><tr><td class="tx-empty"><b>No transactions yet.</b><br>Download a statement from your bank as CSV or OFX/QFX,
-      then use <b>Upload statement</b>. You'll see every row before anything is saved.</td></tr></tbody>`;
+      then use <b>Upload statement</b>. You'll see every row before anything is saved. Or type one in with <b>+ Add transaction</b>.</td></tr></tbody>`;
     renderStatements();
     return;
   }
@@ -3205,7 +3363,8 @@ function renderTransactions() {
   };
   const typeCell = (t) => ({ in: `<span class="kind">↙ Incoming</span>`, out: `<span class="kind">↗ Outgoing</span>`,
     transfer: `<span class="kind transfer">⇄ Transfer</span>` })[txType(t)];
-  const sub = (t) => (t.pair ? `Matched transfer · ${t.amount < 0 ? "to" : "from"} ${esc(t.pair.account.name)}` : t.kind === "transfer" ? "Marked as a transfer" : "");
+  const sub = (t) => [t.pair ? `Matched transfer · ${t.amount < 0 ? "to" : "from"} ${esc(t.pair.account.name)}` : t.kind === "transfer" ? "Marked as a transfer" : "",
+    t.manual ? (t.recurring_id ? "Recurring" : "Added by hand") + ` · <button type="button" class="link-btn tx-edit" data-man-edit="${t.id}">Edit</button>` : ""].filter(Boolean).join(" · ");
   const owners = state.owner === "all", year = todayIso().slice(0, 4);
   const owner = (a) => (a && a.owner ? `<span class="chip" style="--own: var(${ownerVar(a.owner)})"><span class="dot"></span>${esc(a.owner)}</span>` : "");
   const acct = (a) => (a ? `<div>${esc(a.name)}</div>${acctSub(a) ? `<div class="sub">${esc(acctSub(a))}</div>` : ""}` : `<span class="sub warn">No account</span>`);
@@ -3227,13 +3386,18 @@ function snapshotBalanceOn(a, date) {
   return i < 0 || !a || a.carriedSet.has(i) ? null : a.series[i];
 }
 function renderStatements() {
+  const uploaded = TX.statements.filter((st) => st.format !== "manual").length;
   $id("stNote").textContent = TX.statements.length
-    ? `${plural(TX.statements.length, "statement")} uploaded · delete one to remove its transactions`
+    ? `${plural(uploaded, "statement")} uploaded · delete one to remove its transactions`
     : "Statements you upload are listed here.";
   const options = (sel) => DATA.accounts.map((a, i) => [a, i]).filter(([a, i]) => !a.closed || EDIT.accounts[i].id === sel)
     .map(([a, i]) => `<option value="${EDIT.accounts[i].id}"${EDIT.accounts[i].id === sel ? " selected" : ""}>${esc(a.name)}</option>`).join("");
   $id("stList").innerHTML = TX.statements.map((st) => {
     const ai = txAccountIndex(st.account_id), a = ai >= 0 ? DATA.accounts[ai] : null;
+    if (st.format === "manual") {
+      return `<div class="st-row"><div><div class="nm">Added by hand · ${esc(a ? a.name : st.account_name)}</div>`
+        + `<div class="sub">${plural(st.count, "transaction")} typed in or recorded from recurring ones. Edit or delete each from its row above.</div></div></div>`;
+    }
     let check = "";
     if (st.ending_balance !== null && st.ending_date) {
       // Debts are negative in snapshots and often positive on a card statement, so either sign matches.
@@ -3250,6 +3414,85 @@ function renderStatements() {
       + `${a ? "" : `<option value="" selected>Pick an account</option>`}${options(st.account_id)}</select>`
       + `<button type="button" class="danger" data-st-del="${st.id}">Delete</button></div></div>`;
   }).join("");
+  renderRecurring();
+}
+
+/* Recurring transactions: the next date each falls on (as src/db.js occurrences), and the list. */
+const RC_EVERY = { week: "Every week", month: "Every month", year: "Every year" };
+function nextOccurrence(r, after) {
+  const [y, m, d] = r.start_date.split("-").map(Number);
+  for (let n = 0; n < 5000; n++) {
+    let iso;
+    if (r.every === "week") iso = new Date(Date.UTC(y, m - 1, d + 7 * n)).toISOString().slice(0, 10);
+    else {
+      const months = n * (r.every === "year" ? 12 : 1), yy = y + Math.floor((m - 1 + months) / 12), mm = (m - 1 + months) % 12;
+      iso = `${yy}-${String(mm + 1).padStart(2, "0")}-${String(Math.min(d, new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate())).padStart(2, "0")}`;
+    }
+    if (r.end_date && iso > r.end_date) return null;
+    if (iso > after) return iso;
+  }
+  return null;
+}
+function renderRecurring() {
+  $id("rcNote").textContent = TX.recurring.length ? `${plural(TX.recurring.length, "recurring transaction")} · recorded up to today`
+    : "Rent, a subscription, a fixed bill: add one with + Add transaction and pick how often it repeats.";
+  $id("rcList").innerHTML = TX.recurring.map((r) => {
+    const ai = txAccountIndex(r.account_id), a = ai >= 0 ? DATA.accounts[ai] : null, next = nextOccurrence(r, todayIso());
+    return `<div class="st-row"><div><div class="nm">${esc(r.description)} · <span class="${dirClass(r.amount / 100)}">${centsText(r.amount)}</span></div>`
+      + `<div class="sub">${RC_EVERY[r.every]} from ${longDate(r.start_date)}${r.end_date ? ` until ${longDate(r.end_date)}` : ""} · ${esc(a ? a.name : r.account_name)}`
+      + `${r.category ? ` · ${esc(r.category)}` : ""} · ${next ? `next ${longDate(next)}` : "ended"}</div>`
+      + (a ? "" : `<div class="sub warn">Its account "${esc(r.account_name)}" isn't in your accounts any more, so nothing new is recorded.</div>`) + `</div>`
+      + `<div class="act"><button type="button" data-rc-edit="${r.id}">Edit</button><button type="button" class="danger" data-rc-del="${r.id}">Stop</button></div></div>`;
+  }).join("");
+}
+
+/* The form for a transaction added by hand: a new one (which can repeat), one already added, or a recurring one. */
+let MAN = null;   // { mode: "new" | "tx" | "rc", id }
+function openManual(mode, id) {
+  MAN = { mode, id };
+  const t = mode === "tx" ? TX.rows.find((x) => x.id === id) : null, r = mode === "rc" ? TX.recurring.find((x) => x.id === id) : null;
+  const src = t || r;
+  $id("manTitle").textContent = mode === "new" ? "Add a transaction" : mode === "tx" ? "Change this transaction" : "Change a recurring transaction";
+  $id("manNote").textContent = mode === "rc" ? "Changes apply from the next one on; the ones already recorded stay as they are."
+    : mode === "tx" && t.recurring_id ? "Recorded from a recurring transaction. Changing or deleting this one leaves the others as they are." : "";
+  $id("manAcct").innerHTML = DATA.accounts.map((a, i) => [a, i]).filter(([a]) => !a.closed && inOwner(a))
+    .map(([a, i]) => `<option value="${EDIT.accounts[i].id}">${esc(a.name)}</option>`).join("");
+  $id("manAcctWrap").hidden = mode !== "new";
+  $id("manDateWrap").hidden = mode === "rc";
+  $id("manDate").value = t ? t.date : todayIso();
+  $id("manDesc").value = src ? src.description : "";
+  $id("manDir").value = src && src.amount > 0 ? "in" : "out";
+  $id("manAmount").value = src ? (Math.abs(src.amount) / 100).toFixed(2) : "";
+  $id("manCat").innerHTML = `<option value="">Uncategorized</option>` + TX_CATS.map((c) => `<option${src && src.category === c ? " selected" : ""}>${esc(c)}</option>`).join("");
+  $id("manEveryWrap").hidden = mode !== "new";
+  $id("manEvery").value = "";
+  $id("manEnd").value = r && r.end_date ? r.end_date : "";
+  $id("manEndWrap").hidden = mode !== "rc";
+  $id("manDateLabel").textContent = "Date";
+  $id("manDelete").hidden = mode !== "tx";
+  $id("manStatus").textContent = ""; $id("manStatus").classList.remove("bad"); $id("manSave").disabled = false;
+  closeTxDialogs(); $id("manDlg").showModal(); $id(mode === "rc" ? "manDesc" : mode === "new" ? "manAcct" : "manDate").focus();
+}
+async function saveManual(e) {
+  e.preventDefault();
+  const st = $id("manStatus"), bad = (msg, el) => { st.textContent = msg; st.classList.add("bad"); if (el) el.focus(); };
+  st.classList.remove("bad");
+  const v = parseMoney($id("manAmount").value);
+  if (!$id("manDesc").value.trim()) return bad("Give it a description.", $id("manDesc"));
+  if (!(isFinite(v) && v > 0)) return bad("Enter the amount, like 1,500.00.", $id("manAmount"));
+  const cents = Math.round(v * 100) * ($id("manDir").value === "in" ? 1 : -1);
+  const body = { description: $id("manDesc").value.trim(), amount: cents, category: $id("manCat").value || null };
+  const every = $id("manEvery").value, end = $id("manEnd").value || null;
+  $id("manSave").disabled = true;
+  try {
+    if (MAN.mode === "rc") await api("PUT", `/api/recurring/${MAN.id}`, { ...body, end });
+    else if (MAN.mode === "tx") await api("PUT", `/api/transactions/manual/${MAN.id}`, { ...body, date: $id("manDate").value });
+    else if (every) await api("POST", "/api/recurring", { ...body, accountId: +$id("manAcct").value, every, start: $id("manDate").value, end });
+    else await api("POST", "/api/transactions/manual", { ...body, accountId: +$id("manAcct").value, date: $id("manDate").value });
+    $id("manDlg").close();
+    flashTx(MAN.mode === "new" ? (every ? `Added ${body.description}, ${RC_EVERY[every].toLowerCase()}.` : `Added ${body.description}.`) : `Saved ${body.description}.`);
+    await loadTransactions();
+  } catch (err) { bad(err.message + " Nothing was saved."); $id("manSave").disabled = false; }
 }
 
 /* ── reading a statement ── */
@@ -3485,7 +3728,8 @@ async function saveUpload() {
     });
     if (UP.format === "csv") TX.mappings[UP.key] = UP.map;
     $id("upDlg").close();
-    flashTx(`Saved ${plural(out.added, "transaction")} to ${DATA.accounts[ai].name}${out.skipped ? `; ${out.skipped} already there were skipped` : ""}.`);
+    flashTx(`Saved ${plural(out.added, "transaction")} to ${DATA.accounts[ai].name}${out.skipped ? `; ${out.skipped} already there were skipped` : ""}`
+      + `${out.replaced ? `; ${out.replaced === 1 ? "1 recurring entry was" : `${out.replaced} recurring entries were`} replaced by the statement's rows` : ""}.`);
     TX.range = null; TX.page = 0;
     await loadTransactions();
   } catch (err) { st.textContent = err.message + " Nothing was saved."; st.classList.add("bad"); $id("upSave").disabled = false; }
@@ -3493,7 +3737,7 @@ async function saveUpload() {
 function flashTx(message, bad) {
   $id("txFlash").textContent = message; $id("txFlash").hidden = false; $id("txFlash").classList.toggle("bad", !!bad);
 }
-const closeTxDialogs = () => ["upDlg", "rulesDlg"].forEach((id) => { if ($id(id).open) $id(id).close(); });
+const closeTxDialogs = () => ["upDlg", "rulesDlg", "manDlg"].forEach((id) => { if ($id(id).open) $id(id).close(); });
 
 /* Rules: description contains → category. */
 function renderRules(rules) {
@@ -3558,6 +3802,31 @@ function buildTransactions() {
     } catch (err) { flashTx(`Couldn't change ${t.description}: ${err.message}`, true); renderTransactions(); }
   });
   $id("txFile").addEventListener("change", () => { const f = $id("txFile").files[0]; $id("txFile").value = ""; if (f) startUpload(f); });
+  $id("txAddBtn").addEventListener("click", () => openManual("new"));
+  $id("txTable").addEventListener("click", (e) => { const b = e.target.closest("[data-man-edit]"); if (b) openManual("tx", +b.dataset.manEdit); });
+  $id("manEvery").addEventListener("change", () => {
+    const repeats = !!$id("manEvery").value;
+    $id("manEndWrap").hidden = !repeats; $id("manDateLabel").textContent = repeats ? "First one on" : "Date";
+  });
+  $id("manForm").addEventListener("submit", saveManual);
+  $id("manCancel").addEventListener("click", () => $id("manDlg").close());
+  $id("manDelete").addEventListener("click", async () => {
+    const t = TX.rows.find((x) => x.id === MAN.id);
+    $id("manDlg").close();
+    if (!(await ask(`Delete ${t.description}?`, `${centsText(t.amount)} on ${longDate(t.date)}. This can't be undone.`, "Delete"))) return;
+    try { await api("DELETE", `/api/transactions/manual/${t.id}`); flashTx(`Deleted ${t.description}.`); await loadTransactions(); }
+    catch (err) { flashTx(err.message, true); }
+  });
+  $id("rcList").addEventListener("click", async (e) => {
+    const ed = e.target.closest("[data-rc-edit]"), del = e.target.closest("[data-rc-del]");
+    if (ed) return openManual("rc", +ed.dataset.rcEdit);
+    if (!del) return;
+    const r = TX.recurring.find((x) => x.id === +del.dataset.rcDel);
+    if (!(await ask(`Stop ${r.description}?`, "Nothing new will be recorded for it. The ones already recorded stay, as transactions added by hand.", "Stop it"))) return;
+    del.disabled = true;
+    try { await api("DELETE", `/api/recurring/${r.id}`); flashTx(`Stopped ${r.description}.`); await loadTransactions(); }
+    catch (err) { flashTx(err.message, true); del.disabled = false; }
+  });
   $id("upMap").addEventListener("change", (e) => {
     const k = e.target.dataset.map;
     if (!k) return;
@@ -5314,11 +5583,15 @@ const bookStatementsXml = (S) => tableSheetXml(["Statement", "Account", "File", 
 /** The Transactions sheet: newest first, amounts in dollars (money in positive, out negative). */
 const bookTransactionsXml = (S) => {
   const acct = new Map(S.statements.map((x) => [x.id, x.account_name]));
-  return tableSheetXml(["Date", "Account", "Description", "Amount", "Category", "Kind", "Statement"],
+  return tableSheetXml(["Date", "Account", "Description", "Amount", "Category", "Kind", "Statement", "Recurring"],
     S.tx.slice().sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : x.id - y.id))
-      .map((t) => [t.date, acct.get(t.statement_id) || "", t.description, Math.round(t.amount) / 100, t.category, t.kind === "transfer" ? "Transfer" : t.kind === "normal" ? "Normal" : "", t.statement_id]),
-    [12, 22, 44, 12, 20, 10, 10]);
+      .map((t) => [t.date, acct.get(t.statement_id) || "", t.description, Math.round(t.amount) / 100, t.category, t.kind === "transfer" ? "Transfer" : t.kind === "normal" ? "Normal" : "", t.statement_id, t.recurring_id || null]),
+    [12, 22, 44, 12, 20, 10, 10, 10]);
 };
+/** The Recurring sheet: rent, a subscription; "Recorded through" is the last date already added as a transaction. */
+const bookRecurringXml = (S) => tableSheetXml(["Recurring", "Account", "Description", "Amount", "Category", "Every", "Start", "End", "Recorded through"],
+  S.recurring.map((r) => [r.id, r.account_name, r.description, Math.round(r.amount) / 100, r.category, r.every, r.start_date, r.end_date, r.through]),
+  [10, 22, 30, 12, 20, 8, 12, 12, 16]);
 const hasDetails = (a) => ["type", "institution", "last4", "notes", "status", "creditLimit", "interestRate"].some((f) => a[f] !== null && a[f] !== undefined);
 
 /** The workbook's bytes with this browser's edits written in. Throws if it no longer matches the build. */
@@ -5419,7 +5692,7 @@ async function patchWorkbook(bytes) {
   // The Accounts, Statements and Transactions sheets: replaced if they're there, added when there's something to put in them.
   let types = null;
   const tables = [["Accounts", bookAccountsXml, S.accounts.some(hasDetails)], ["Statements", bookStatementsXml, S.statements.length > 0],
-                  ["Transactions", bookTransactionsXml, S.statements.length > 0]];
+                  ["Transactions", bookTransactionsXml, S.statements.length > 0], ["Recurring", bookRecurringXml, S.recurring.length > 0]];
   for (const [name, xml, wanted] of tables) {
     const el0 = kids(sheetsEl, "sheet").slice(1).find((el) => el.getAttribute("name").trim().toLowerCase() === name.toLowerCase());
     if (el0) { changed.set(sheetPart(el0), xml(S)); continue; }

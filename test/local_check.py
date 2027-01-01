@@ -306,9 +306,74 @@ def main():
     print("a balance typed as text:", read)
     if read != round(as_number, 2):
         fails.append(("a balance typed as text was not read", read, as_number))
+    fails += manual_and_recurring(tmp)
     if fails:
         print("FAIL"); [print(" ", f) for f in fails]; sys.exit(1)
     print("local checks: OK")
+
+
+MANUAL_PROBE = r"""<pre id="mOut"></pre><script>setTimeout(async () => {
+  const o = { errs: [] };
+  try {
+    if (localStorage.getItem("m-step") === "saved") {
+      o.rebuilt = { kept: localStorage.getItem(localKey(LOCAL.raw)), recurring: LOCAL.state.recurring.map((r) => r.through) };
+    } else {
+      localStorage.clear();
+      const acct = EDIT.accounts[0].id, tx = () => api("GET", "/api/transactions?today=2026-08-20");
+      await api("POST", "/api/transactions/manual", { accountId: acct, date: "2026-08-10", description: "Cash at market", amount: -2500, category: "Groceries" });
+      await api("POST", "/api/recurring", { accountId: acct, description: "Rent", amount: -150000, category: "Home & bills", every: "month", start: "2026-05-01", end: null });
+      let g = await tx(); o.rent = g.transactions.filter((t) => t.recurring_id).map((t) => t.date).sort();
+      g = await tx(); o.rentAgain = g.transactions.filter((t) => t.recurring_id).length;
+      o.up = await api("POST", "/api/statements", { accountId: acct, source: "aug.csv", format: "csv", rows: [["2026-08-02", "ACH LANDLORD", -150000, null], ["2026-08-03", "Pizza", -1800, null]] });
+      g = await tx(); o.after = [g.transactions.filter((t) => t.recurring_id).map((t) => t.date).sort(), (g.transactions.find((t) => t.description === "ACH LANDLORD") || {}).category];
+      const out = await patchWorkbook(Uint8Array.from(atob(window.__BOOK), (c) => c.charCodeAt(0)));
+      let bin = ""; for (let i = 0; i < out.length; i += 8192) bin += String.fromCharCode(...out.subarray(i, i + 8192));
+      o.saved = btoa(bin);
+      // As Save to workbook does: the edits stay until a rebuild from the saved workbook shows they're in it.
+      LOCAL.store.savedAt = Date.now() - 1000; writeLocal(LOCAL.raw, LOCAL.store);
+      localStorage.setItem("m-step", "saved");
+    }
+  } catch (e) { o.errs.push(String(e && e.stack || e)); }
+  document.getElementById("mOut").textContent = JSON.stringify(o);
+}, 900);</script>"""
+
+
+def manual_and_recurring(tmp):
+    """Hand-added and recurring transactions: recorded once, replaced by a statement row, saved, read back, and
+    dropped from this browser after a rebuild from the saved workbook, with nothing recorded twice."""
+    import html as H
+    fails, profile = [], tmp / "profile-manual"
+    def run(book_path, page_name):
+        subprocess.run([sys.executable, str(book_path.parent / "build_dashboard.py"), str(book_path)], check=True, capture_output=True)
+        page = book_path.parent / "NetWorth_Dashboard.html"
+        book64 = base64.b64encode(BOOK.read_bytes()).decode()
+        (tmp / page_name).write_text(page.read_text(encoding="utf-8").replace("</body>", f"<script>window.__BOOK = {json.dumps(book64)};</script>" + MANUAL_PROBE + "</body>", 1), encoding="utf-8")
+        dom = subprocess.run([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", "--allow-file-access-from-files",
+                              "--virtual-time-budget=20000", "--dump-dom", (tmp / page_name).as_uri()], capture_output=True, text=True, timeout=240).stdout
+        m = re.search(r'<pre id="mOut">(.*?)</pre>', dom, re.S)
+        return json.loads(H.unescape(m.group(1))) if m and m.group(1).strip() else {"errs": ["no result"]}
+    work = tmp / "manual"; work.mkdir(exist_ok=True)
+    shutil.copy(BOOK, work / "NetWorthTracker.xlsx"); shutil.copy(tmp / "build_dashboard.py", work); shutil.copy(tmp / "xlsx_reader.py", work)
+    for f in ("template.html", "model.js"): shutil.copy(tmp / f, work / f)
+    o = run(work / "NetWorthTracker.xlsx", "manual-1.html")
+    print("hand-added and recurring:", {k: v for k, v in o.items() if k != "saved"})
+    if o["errs"]: return [("hand-added and recurring: page errors", o["errs"])]
+    if o.get("rent") != ["2026-05-01", "2026-06-01", "2026-07-01", "2026-08-01"] or o.get("rentAgain") != 4:
+        fails.append(("recurring recorded once, up to today", o.get("rent"), o.get("rentAgain")))
+    if (o.get("up") or {}).get("replaced") != 1 or o.get("after") != [["2026-05-01", "2026-06-01", "2026-07-01"], "Home & bills"]:
+        fails.append(("a statement row replaces the recurring entry and keeps its category", o.get("up"), o.get("after")))
+    (work / "NetWorthTracker.xlsx").write_bytes(base64.b64decode(o["saved"]))
+    t = build_dashboard.extract(work / "NetWorthTracker.xlsx")["txStore"]
+    have = sorted((x["date"], x["description"], x["amount"], x["category"], bool(x["recurring_id"])) for x in t["transactions"])
+    want = [("2026-05-01", "Rent", -150000, "Home & bills", True), ("2026-06-01", "Rent", -150000, "Home & bills", True), ("2026-07-01", "Rent", -150000, "Home & bills", True),
+            ("2026-08-02", "ACH LANDLORD", -150000, "Home & bills", False), ("2026-08-03", "Pizza", -1800, None, False), ("2026-08-10", "Cash at market", -2500, "Groceries", False)]
+    if have != want or [(r["description"], r["every"], r["through"]) for r in t["recurring"]] != [("Rent", "month", "2026-08-01")]:
+        fails.append(("saved workbook: hand-added, recurring and the Recurring sheet", have, t["recurring"]))
+    r = run(work / "NetWorthTracker.xlsx", "manual-2.html")   # rebuilt from the saved workbook, same browser
+    print("after rebuilding from it:", r)
+    if r["errs"] or (r.get("rebuilt") or {}).get("kept") is not None or (r.get("rebuilt") or {}).get("recurring") != ["2026-08-01"]:
+        fails.append(("after a rebuild the kept edits are dropped, nothing recorded twice", r))
+    return fails
 
 
 if __name__ == "__main__":
